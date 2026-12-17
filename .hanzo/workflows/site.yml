@@ -14,7 +14,7 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
-      - '.github/workflows/site.yml'
+      - '.hanzo/workflows/site.yml'
   workflow_dispatch:
 
 concurrency:
