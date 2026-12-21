@@ -31,9 +31,9 @@ detect_os() {
 
 detect_arch() {
   case "$(uname -m)" in
-    x86_64|amd64)   echo "x86_64" ;;
-    aarch64|arm64)   echo "aarch64" ;;
-    *)               err "Unsupported architecture: $(uname -m)" ;;
+    x86_64|amd64)   echo "amd64" ;;
+    aarch64|arm64)  echo "arm64" ;;
+    *)              err "Unsupported architecture: $(uname -m)" ;;
   esac
 }
 
@@ -148,7 +148,7 @@ main() {
   printf '\n'
   info "Run your first model:"
   printf '\n'
-  printf '    %s run zenlm/zen4-mini-gguf -p "Hello, world!"\n' "$BINARY"
+  printf '    %s run --model ./model.gguf --prompt "Hello, world!"\n' "$BINARY"
   printf '\n'
 }
 

@@ -180,6 +180,7 @@ fn request_id() -> String {
 
 pub async fn execute(
     model_id: &str,
+    host: &str,
     port: u16,
     revision: Option<&str>,
     device: &Device,
@@ -202,12 +203,13 @@ pub async fn execute(
         .route("/health", get(handle_health))
         .with_state(state);
 
-    let addr = format!("0.0.0.0:{port}");
+    let addr = format!("{host}:{port}");
     eprintln!();
     eprintln!("Hanzo Edge server listening on http://{addr}");
     eprintln!("  POST /v1/chat/completions");
     eprintln!("  POST /v1/completions");
     eprintln!("  GET  /v1/models");
+    eprintln!("  GET  /health");
     eprintln!();
 
     let listener = tokio::net::TcpListener::bind(&addr).await?;
@@ -633,4 +635,32 @@ fn rand_float() -> f32 {
         .unwrap_or_default()
         .subsec_nanos();
     (nanos % 10000) as f32 / 10000.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chatml_prompt_formats_messages() {
+        let msgs = vec![
+            ChatMessage {
+                role: "system".to_string(),
+                content: "Be concise.".to_string(),
+            },
+            ChatMessage {
+                role: "user".to_string(),
+                content: "Hi".to_string(),
+            },
+        ];
+        assert_eq!(
+            format_chat_prompt(&msgs),
+            "<|im_start|>system\nBe concise.<|im_end|>\n<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn health_handler_returns_ok() {
+        assert_eq!(handle_health().await, "ok");
+    }
 }

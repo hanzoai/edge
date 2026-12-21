@@ -94,6 +94,10 @@ enum Commands {
         #[arg(short, long, default_value = "zenlm/zen3-nano")]
         model: String,
 
+        /// Interface to bind on (defaults to loopback; server has no auth).
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+
         /// Port to listen on.
         #[arg(short, long, default_value_t = 8080)]
         port: u16,
@@ -156,6 +160,7 @@ fn main() -> Result<()> {
 
         Commands::Serve {
             model,
+            host,
             port,
             revision,
         } => {
@@ -163,10 +168,42 @@ fn main() -> Result<()> {
             let rt = tokio::runtime::Runtime::new()?;
             rt.block_on(cmd::serve::execute(
                 &model,
+                &host,
                 port,
                 revision.as_deref(),
                 &device,
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serve_defaults_to_loopback_zero_flags() {
+        let cli = Cli::try_parse_from(["hanzo-edge", "serve"]).unwrap();
+        match cli.command {
+            Commands::Serve {
+                model,
+                host,
+                port,
+                revision,
+            } => {
+                assert_eq!(model, "zenlm/zen3-nano");
+                assert_eq!(host, "127.0.0.1");
+                assert_eq!(port, 8080);
+                assert!(revision.is_none());
+            }
+            _ => panic!("expected serve subcommand"),
+        }
+    }
+
+    #[test]
+    fn info_and_bench_parse_with_zero_flags() {
+        assert!(Cli::try_parse_from(["hanzo-edge", "info"]).is_ok());
+        assert!(Cli::try_parse_from(["hanzo-edge", "bench"]).is_ok());
+        assert!(Cli::try_parse_from(["hanzo-edge", "run", "--prompt", "hi"]).is_ok());
     }
 }

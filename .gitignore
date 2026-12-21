@@ -4,3 +4,9 @@
 *.swo
 .DS_Store
 dist/
+
+# Local symlinks to LLM.md
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+QWEN.md

@@ -42,21 +42,24 @@ Edge is not on crates.io yet, and there is no published container image. Build
 it from source:
 
 ```bash
-git clone https://github.com/hanzoai/edge
+git clone https://git.hanzo.ai/hanzoai/edge.git   # canonical Factory (mirror: github.com/hanzoai/edge)
 cd edge
+make build                                        # CPU release binary
+make build-metal                                  # Apple Silicon
+make build-cuda                                   # NVIDIA
+```
+
+The binary lands at `target/release/hanzo-edge`. Equivalent cargo commands:
+
+```bash
 cargo build --release -p hanzo-edge                    # CPU
 cargo build --release -p hanzo-edge --features metal   # Apple Silicon
 cargo build --release -p hanzo-edge --features cuda    # NVIDIA
 ```
 
-The binary lands at `target/release/hanzo-edge`. `make build`, `make build-metal`
-and `make build-wasm` are the same commands.
-
 The `v0.1.0` release carries prebuilt tarballs for `darwin-amd64`, `darwin-arm64`
-and `linux-amd64`. `https://edge.hanzo.ai/install.sh` fetches them, but it
-composes the asset name from `uname -m` output (`x86_64` / `aarch64`) while the
-assets are published as `amd64` / `arm64`, so it currently resolves a 404 on
-every platform. Build from source until that is fixed.
+and `linux-amd64`. `https://edge.hanzo.ai/install.sh` downloads the matching
+`amd64` / `arm64` archive into `~/.hanzo/bin/hanzo-edge`.
 
 ## Run a model
 
@@ -66,13 +69,13 @@ Point it at a `.gguf` file with a `tokenizer.json` beside it:
 hanzo-edge run --model ./models/zen-nano-0.6b-Q4_K_M.gguf --prompt "Hello!"
 ```
 
-Four subcommands, all taking `--model`:
+Four subcommands, all taking `--model` (zero mandatory environment variables):
 
 ```bash
 hanzo-edge run   --model M --prompt "..." [--max-tokens 256] [--temperature 0.7] [--top-p 0.9]
-hanzo-edge info  --model M                       # architecture, params, quantization, context length
-hanzo-edge bench --model M --prompt "..." [-n 5] # tokens/sec over N iterations
-hanzo-edge serve --model M --port 8080           # local HTTP server
+hanzo-edge info  --model M                                    # architecture, params, quantization, context length
+hanzo-edge bench --model M [--prompt "Hello"] [-n 5]          # tokens/sec over N iterations
+hanzo-edge serve --model M [--host 127.0.0.1] [--port 8080]   # local loopback HTTP server
 ```
 
 `run` streams to stdout as tokens are produced.
@@ -171,14 +174,14 @@ for token in session.generate_stream("Write a haiku about rust")? {
 the tab — there is no server.
 
 ```bash
-make build-wasm      # or: wasm-pack build edge-wasm --target web
+make build-wasm      # cargo build -p hanzo-edge-wasm --target wasm32-unknown-unknown --release + wasm-bindgen
 ```
 
 It is built from this workspace and is not published to npm; import it from the
-`pkg/` directory `wasm-pack` writes.
+`pkg/` directory `wasm-bindgen` writes.
 
 ```js
-import init, { EdgeModel, get_version, get_device_info } from './pkg/edge_wasm.js';
+import init, { EdgeModel, get_version, get_device_info } from './pkg/hanzo_edge_wasm.js';
 
 await init();
 console.log(`Hanzo Edge v${get_version()} [${get_device_info()}]`);
@@ -214,10 +217,14 @@ Rust core builds for those targets but no platform bindings ship in this repo.
 ## Development
 
 ```bash
-make test     # cargo test --workspace
-make lint     # cargo clippy --workspace -- -D warnings
+make test     # cargo test -p hanzo-edge-core -p hanzo-edge
+make check    # cargo check -p hanzo-edge-core -p hanzo-edge
+make lint     # cargo clippy -p hanzo-edge-core -p hanzo-edge -- -D warnings
 make fmt      # cargo fmt --all
 ```
+
+`edge-wasm` is built separately via `make build-wasm` (it targets `wasm32-unknown-unknown`
+and selects `tokenizers/unstable_wasm` instead of host `onig`).
 
 Layout:
 

@@ -5,5 +5,9 @@
 # build, so `--workspace` would resolve tokenizers to a combination neither
 # target asks for. These two crates are the host-buildable product.
 test:
-  - name: build
+  - name: test
     run: cargo test -p hanzo-edge-core -p hanzo-edge
+  - name: lint
+    run: cargo clippy -p hanzo-edge-core -p hanzo-edge -- -D warnings
+  - name: fmt
+    run: cargo fmt --all -- --check
