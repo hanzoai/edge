@@ -23,7 +23,7 @@ func TestValidateLoopbackAddr(t *testing.T) {
 			t.Errorf("ValidateLoopbackAddr(%q) unexpected error: %v", a, err)
 		}
 	}
-	invalid := []string{"0.0.0.0:8096", ":8096", "10.0.0.19:8096", "hanzo-status.hanzo.svc.cluster.local:8095", "not-a-hostport"}
+	invalid := []string{"0.0.0.0:8096", ":8096", "198.51.100.19:8096", "hanzo-status.hanzo.svc.cluster.local:8095", "not-a-hostport"}
 	for _, a := range invalid {
 		if err := ValidateLoopbackAddr(a); err == nil {
 			t.Errorf("ValidateLoopbackAddr(%q) expected error, got nil", a)
@@ -45,7 +45,7 @@ func TestValidateZTBackendURL(t *testing.T) {
 		}
 	}
 	invalid := []string{
-		"http://10.0.0.19:8095",
+		"http://198.51.100.19:8095",
 		"http://192.168.1.10:8080",
 		"http://cloud.hanzo.svc.cluster.local:8000",
 		"http://hanzo-status.hanzo.svc.cluster.local:8095",
