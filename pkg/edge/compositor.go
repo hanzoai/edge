@@ -24,7 +24,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	defer cancel()
 
 	var wg sync.WaitGroup
-	errCh := make(chan error, 3)
+	errCh := make(chan error, 4)
 
 	launch := func(name string, fn func(context.Context) error) {
 		wg.Add(1)
@@ -37,6 +37,11 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		}()
 	}
 
+	if cfg.ZTEnabled {
+		launch("zt", func(c context.Context) error {
+			return RunZT(c, logger)
+		})
+	}
 	if cfg.StatusEnabled {
 		launch("status", func(c context.Context) error {
 			return RunStatus(c, cfg.StatusConfigPath, cfg.StatusListenAddr, logger)

@@ -37,6 +37,7 @@ func main() {
 		"ingress", cfg.IngressEnabled,
 		"status", cfg.StatusEnabled,
 		"egress", cfg.EgressEnabled,
+		"zt", cfg.ZTEnabled,
 		"strict_zt", cfg.StrictZT,
 	)
 

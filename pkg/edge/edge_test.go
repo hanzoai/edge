@@ -72,6 +72,62 @@ func TestConfigValidation(t *testing.T) {
 	if err := (Config{StatusEnabled: true, StatusConfigPath: "/tmp/status.yaml", StatusListenAddr: "127.0.0.1:8096"}).Validate(); err != nil {
 		t.Fatalf("unexpected error for valid loopback status config: %v", err)
 	}
+	if err := (Config{ZTEnabled: true}).Validate(); err == nil {
+		t.Fatal("expected error when zt enabled without ZT_HOME")
+	}
+	if err := (Config{ZTEnabled: true, ZTHome: "/tmp/zt-data"}).Validate(); err != nil {
+		t.Fatalf("unexpected error for valid zt config: %v", err)
+	}
+	if err := (Config{
+		IngressEnabled:   true,
+		StatusEnabled:    true,
+		StatusConfigPath: "/tmp/status.yaml",
+		StatusListenAddr: "127.0.0.1:8096",
+		EgressEnabled:    true,
+		ZTEnabled:        true,
+		ZTHome:           "/tmp/zt-data",
+		StrictZT:         true,
+	}).Validate(); err != nil {
+		t.Fatalf("unexpected error for valid 4-plane config: %v", err)
+	}
+}
+
+func TestConfigFromEnvFourPlanes(t *testing.T) {
+	t.Setenv("EDGE_INGRESS_ENABLED", "true")
+	t.Setenv("EDGE_STATUS_ENABLED", "true")
+	t.Setenv("EDGE_STATUS_CONFIG", "/tmp/status.yaml")
+	t.Setenv("EDGE_STATUS_LISTEN", "127.0.0.1:8096")
+	t.Setenv("EDGE_EGRESS_ENABLED", "true")
+	t.Setenv("EDGE_ZT_ENABLED", "true")
+	t.Setenv("ZT_HOME", "/tmp/zt-data")
+
+	cfg, err := ConfigFromEnv([]string{"--configFile=/etc/hanzo-ingress/ingress.yaml"})
+	if err != nil {
+		t.Fatalf("ConfigFromEnv 4-plane failed: %v", err)
+	}
+	if !cfg.IngressEnabled || !cfg.StatusEnabled || !cfg.EgressEnabled || !cfg.ZTEnabled {
+		t.Fatalf("expected all 4 planes enabled, got %+v", cfg)
+	}
+	if cfg.ZTHome != "/tmp/zt-data" {
+		t.Fatalf("expected ZTHome=/tmp/zt-data, got %q", cfg.ZTHome)
+	}
+}
+
+func TestZTRuntimeInitAndFailClosedEnv(t *testing.T) {
+	// Idempotent runtime init (registers transport parsers & build info).
+	initZTRuntime()
+	initZTRuntime()
+
+	t.Setenv("ZT_HOME", "")
+	if err := RunZT(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
+		t.Fatal("expected RunZT to fail closed when ZT_HOME is unset")
+	}
+
+	t.Setenv("ZT_HOME", t.TempDir())
+	t.Setenv("ZT_CTRL_ADVERTISED_ADDRESS", "")
+	if err := RunZT(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
+		t.Fatal("expected RunZT to fail closed when ZT_CTRL_ADVERTISED_ADDRESS is unset")
+	}
 }
 
 func TestRunStatusInProcess(t *testing.T) {

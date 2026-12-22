@@ -1,6 +1,6 @@
 // Package edge composes Hanzo's sovereign edge planes—hanzoai/ingress,
-// hanzoai/status, hanzoai/egress, and hanzoai/fabric (*.zt)—into a single
-// cloud-agnostic Go 1.27.1 binary with zero external tunnel SDK dependencies.
+// hanzoai/status, hanzoai/egress, hanzozt/zt, and hanzoai/fabric (*.zt)—into
+// a single cloud-agnostic Go 1.27.1 binary with zero external tunnel SDK dependencies.
 package edge
 
 import (
@@ -24,6 +24,11 @@ type Config struct {
 	EgressEnabled bool
 	EgressArgs    []string
 
+	// ZT embeds github.com/hanzozt/zt/v2 directly in-process (always-on node-local
+	// edge router + hanzod Quasar HA active-standby controller) when enabled.
+	ZTEnabled bool
+	ZTHome    string
+
 	// StrictZT enforces fail-closed *.zt / loopback validation on backend URLs.
 	StrictZT bool
 }
@@ -37,6 +42,8 @@ func ConfigFromEnv(args []string) (Config, error) {
 		StatusConfigPath: firstNonEmpty(os.Getenv("EDGE_STATUS_CONFIG"), os.Getenv("GATUS_CONFIG_PATH")),
 		StatusListenAddr: firstNonEmpty(os.Getenv("EDGE_STATUS_LISTEN"), "127.0.0.1:8096"),
 		EgressEnabled:    envBool("EDGE_EGRESS_ENABLED", false),
+		ZTEnabled:        envBool("EDGE_ZT_ENABLED", false),
+		ZTHome:           strings.TrimSpace(os.Getenv("ZT_HOME")),
 		StrictZT:         envBool("EDGE_STRICT_ZT", true),
 	}
 	if !hasConfigFlag(cfg.IngressArgs) && os.Getenv("EDGE_INGRESS_CONFIG") != "" {
@@ -50,8 +57,8 @@ func ConfigFromEnv(args []string) (Config, error) {
 
 // Validate enforces fail-closed security invariants before any plane binds a socket.
 func (c Config) Validate() error {
-	if !c.IngressEnabled && !c.StatusEnabled && !c.EgressEnabled {
-		return fmt.Errorf("at least one edge plane (ingress, status, or egress) must be enabled")
+	if !c.IngressEnabled && !c.StatusEnabled && !c.EgressEnabled && !c.ZTEnabled {
+		return fmt.Errorf("at least one edge plane (ingress, status, egress, or zt) must be enabled")
 	}
 	if c.StatusEnabled {
 		if strings.TrimSpace(c.StatusConfigPath) == "" {
@@ -59,6 +66,11 @@ func (c Config) Validate() error {
 		}
 		if err := ValidateLoopbackAddr(c.StatusListenAddr); err != nil {
 			return fmt.Errorf("status plane listen address must be loopback: %w", err)
+		}
+	}
+	if c.ZTEnabled {
+		if strings.TrimSpace(c.ZTHome) == "" && strings.TrimSpace(os.Getenv("ZT_HOME")) == "" {
+			return fmt.Errorf("ZT_HOME is required when zt plane is enabled")
 		}
 	}
 	return nil
