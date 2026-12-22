@@ -1,0 +1,38 @@
+# syntax=docker/dockerfile:1
+
+# Hanzo Edge — unified sovereign Go 1.27.1 edge compositor
+# Composes hanzoai/ingress + hanzoai/status + hanzoai/egress + hanzozt/zt + hanzoai/fabric (*.zt)
+# with zero Cloudflare dependencies, zero shell, and zero libc.
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
+ENV GOTOOLCHAIN=auto
+RUN apk add --no-cache git ca-certificates
+
+ARG TARGETOS
+ARG TARGETARCH
+ARG VERSION=v1.1.0
+
+WORKDIR /src
+ENV GOPRIVATE=hanzo.ai/*,github.com/hanzoai/*,github.com/hanzozt/*,github.com/luxfi/*,lux.network/*
+COPY go.mod go.sum ./
+COPY internal/ ./internal/
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY cmd/ ./cmd/
+COPY pkg/ ./pkg/
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    ING_MOD=$(go list -m -f '{{.Dir}}' hanzo.ai/ingress) && \
+    cp -R "$ING_MOD" /tmp/ingress-mod && chmod -R u+w /tmp/ingress-mod && \
+    mkdir -p /tmp/ingress-mod/webui/static && \
+    printf '<!doctype html><title>Hanzo Edge</title>\n' > /tmp/ingress-mod/webui/static/index.html && \
+    printf 'go 1.27.1\n\nuse (\n\t/src\n\t/tmp/ingress-mod\n)\n\nreplace hanzo.ai/ingress/dynamic/ext => /src/internal/ingressext\nreplace github.com/michaelquigley/pfxlog => github.com/michaelquigley/pfxlog v0.6.10\n' > /tmp/edge.work && \
+    GOWORK=/tmp/edge.work GOEXPERIMENT=jsonv2 CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
+      -ldflags="-w -s -X main.version=${VERSION} -X main.buildDate=$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+      -o /hanzo-edge ./cmd/edge
+
+FROM oci.hanzo.ai/hanzoai/os:static
+LABEL org.opencontainers.image.source="https://github.com/hanzoai/edge"
+LABEL org.opencontainers.image.title="Hanzo Edge"
+LABEL org.opencontainers.image.description="Unified sovereign edge plane composing hanzoai/ingress, hanzoai/status, hanzoai/egress, hanzozt/zt, and hanzoai/fabric (*.zt)"
+COPY --from=builder /hanzo-edge /usr/local/bin/hanzo-edge
+USER 1000:1000
+ENTRYPOINT ["/usr/local/bin/hanzo-edge"]

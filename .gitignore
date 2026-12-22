@@ -1,5 +1,5 @@
 /target
-/pkg
+/edge-wasm/pkg
 *.swp
 *.swo
 .DS_Store
