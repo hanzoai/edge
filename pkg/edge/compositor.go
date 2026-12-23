@@ -24,7 +24,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	defer cancel()
 
 	var wg sync.WaitGroup
-	errCh := make(chan error, 4)
+	errCh := make(chan error, 5)
 
 	launch := func(name string, fn func(context.Context) error) {
 		wg.Add(1)
@@ -55,6 +55,12 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	if cfg.EgressEnabled {
 		launch("egress", func(c context.Context) error {
 			return RunEgress(c, cfg.EgressArgs, logger)
+		})
+	}
+
+	if cfg.ReadyListen != "" {
+		launch("ready", func(c context.Context) error {
+			return RunReady(c, cfg.ReadyListen, ReadinessFromEnv(), logger)
 		})
 	}
 

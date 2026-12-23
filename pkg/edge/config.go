@@ -29,6 +29,9 @@ type Config struct {
 	ZTEnabled bool
 	ZTHome    string
 
+	// ReadyListen serves GET /ready (see Readiness) when set, e.g. ":8098".
+	ReadyListen string
+
 	// StrictZT enforces fail-closed *.zt / loopback validation on backend URLs.
 	StrictZT bool
 }
@@ -44,6 +47,7 @@ func ConfigFromEnv(args []string) (Config, error) {
 		EgressEnabled:    envBool("EDGE_EGRESS_ENABLED", false),
 		ZTEnabled:        envBool("EDGE_ZT_ENABLED", false),
 		ZTHome:           strings.TrimSpace(os.Getenv("ZT_HOME")),
+		ReadyListen:      strings.TrimSpace(os.Getenv("EDGE_READY_LISTEN")),
 		StrictZT:         envBool("EDGE_STRICT_ZT", true),
 	}
 	if !hasConfigFlag(cfg.IngressArgs) && os.Getenv("EDGE_INGRESS_CONFIG") != "" {

@@ -9,14 +9,7 @@ import (
 	"sync"
 
 	"github.com/hanzozt/transport/v2"
-	"github.com/hanzozt/transport/v2/dtls"
-	"github.com/hanzozt/transport/v2/tcp"
 	"github.com/hanzozt/transport/v2/tls"
-	"github.com/hanzozt/transport/v2/transwarp"
-	"github.com/hanzozt/transport/v2/transwarptls"
-	"github.com/hanzozt/transport/v2/udp"
-	"github.com/hanzozt/transport/v2/ws"
-	"github.com/hanzozt/transport/v2/wss"
 	"github.com/hanzozt/zt/v2/common/build"
 	ztversion "github.com/hanzozt/zt/v2/common/version"
 	"github.com/hanzozt/zt/v2/controller/quasarha"
@@ -35,13 +28,6 @@ func initZTRuntime() {
 		pfxlog.SetFormatter(&logrus.JSONFormatter{TimestampFormat: "2006-01-02T15:04:05.000Z"})
 
 		transport.AddAddressParser(tls.AddressParser{})
-		transport.AddAddressParser(dtls.AddressParser{})
-		transport.AddAddressParser(tcp.AddressParser{})
-		transport.AddAddressParser(transwarp.AddressParser{})
-		transport.AddAddressParser(transwarptls.AddressParser{})
-		transport.AddAddressParser(udp.AddressParser{})
-		transport.AddAddressParser(ws.AddressParser{})
-		transport.AddAddressParser(wss.AddressParser{})
 
 		build.InitBuildInfo(ztversion.GetCmdBuildInfo())
 	})
