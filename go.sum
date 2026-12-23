@@ -912,6 +912,8 @@ github.com/hanzozt/transport/v2 v2.0.218 h1:LjlzB2ewJb6Ao/LA2+RCIOU49tStQsNOOzio
 github.com/hanzozt/transport/v2 v2.0.218/go.mod h1:lud32VknT/1JPg2+7GnOoDOJdWW1xThGKJyGZiOcSv0=
 github.com/hanzozt/transport/v2 v2.0.219 h1:sPOl0vuU/Z9/bwnI4oEwthV4ukd5ffyxo21FHZPFBoI=
 github.com/hanzozt/transport/v2 v2.0.219/go.mod h1:lud32VknT/1JPg2+7GnOoDOJdWW1xThGKJyGZiOcSv0=
+github.com/hanzozt/transport/v2 v2.0.221 h1:JWJahdTRKoo/696a0upchgg2kRPnebzavL5mDgZu+0c=
+github.com/hanzozt/transport/v2 v2.0.221/go.mod h1:lud32VknT/1JPg2+7GnOoDOJdWW1xThGKJyGZiOcSv0=
 github.com/hanzozt/x509-claims v1.0.5 h1:h3pDfAXrGodYxgWHwlb4ZeqFmBMsecDWWKGdwZrD9x8=
 github.com/hanzozt/x509-claims v1.0.5/go.mod h1:cGq0S4RGyNbLF2HZopE5gqlLT7m8MQdWcX9LSdaMwls=
 github.com/hanzozt/xweb/v3 v3.0.5 h1:9/cT+Wgd4l4zyK+CNJ1B8NcCtl3YUeb3q4rMfNXTVNc=
@@ -922,6 +924,8 @@ github.com/hanzozt/zt/v2 v2.0.2-0.20261223030252-2e5d3b1ed8e6 h1:nE9HkO+L1zkSa/f
 github.com/hanzozt/zt/v2 v2.0.2-0.20261223030252-2e5d3b1ed8e6/go.mod h1:+Wf4ygKsVO+pIk8y0ST5DQasRZaB16lOMEWCtwrPu4k=
 github.com/hanzozt/zt/v2 v2.0.2-0.20261223052056-b64e5dc2e140 h1:XRdflHi1XL3ikIuUHfrsmf11YyZQsBwlAZo6DYrZumQ=
 github.com/hanzozt/zt/v2 v2.0.2-0.20261223052056-b64e5dc2e140/go.mod h1:Tx33e8NUVxKmVhjeyDaTfiastacReZGL8hLW3W3TUaw=
+github.com/hanzozt/zt/v2 v2.0.2-0.20261223055047-b498912cdc78 h1:kCXaqT5OpL2W6Ud6l/JYCQlbZDls9qoKVnPh4WqrsL0=
+github.com/hanzozt/zt/v2 v2.0.2-0.20261223055047-b498912cdc78/go.mod h1:mBE+MK3T1W52KrpXCPN2z7Cq3FfDEhGzMkhFEJgXGlY=
 github.com/hashicorp/consul/api v1.1.0/go.mod h1:VmuI/Lkw1nC05EYQWNKwWGbkg+FbDBtguAZLlVdkD9Q=
 github.com/hashicorp/consul/api v1.10.1/go.mod h1:XjsvQN+RJGWI2TWy1/kqaE16HrR2J/FWgkYjdZQsX9M=
 github.com/hashicorp/consul/sdk v0.1.1/go.mod h1:VKf9jXwCTEY1QZP2MOLRhb5i/I/ssyNV1vwHyQBF0x8=

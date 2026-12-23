@@ -8,8 +8,8 @@ require (
 	github.com/go-kit/kit v0.13.0
 	github.com/hanzoai/egress v0.2.7
 	github.com/hanzoai/ingress-parser v0.2.3
-	github.com/hanzozt/transport/v2 v2.0.219
-	github.com/hanzozt/zt/v2 v2.0.2-0.20261223052056-b64e5dc2e140
+	github.com/hanzozt/transport/v2 v2.0.221
+	github.com/hanzozt/zt/v2 v2.0.2-0.20261223055047-b498912cdc78
 	github.com/michaelquigley/pfxlog v1.0.0
 	github.com/rs/zerolog v1.34.0
 	github.com/sirupsen/logrus v1.9.4
