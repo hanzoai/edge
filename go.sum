@@ -906,6 +906,8 @@ github.com/hanzozt/transport/v2 v2.0.216 h1:C3NCBPGVEUTUcUjuEacabb3nla6XwkWG8jhW
 github.com/hanzozt/transport/v2 v2.0.216/go.mod h1:1QgPYsiwa5xkazsVn/YJgAHcqxJ9dSICH6AXjpYaMCk=
 github.com/hanzozt/transport/v2 v2.0.217-0.20261223025221-deec8a7dc33c h1:RLPA5Bm4my0NKQEg+LlGbEAJBp6ySfhFMPlIyrV453I=
 github.com/hanzozt/transport/v2 v2.0.217-0.20261223025221-deec8a7dc33c/go.mod h1:1QgPYsiwa5xkazsVn/YJgAHcqxJ9dSICH6AXjpYaMCk=
+github.com/hanzozt/transport/v2 v2.0.217 h1:g6YdvUaw92c8lYXn9zZuWveCxhy0CEfDgneDeMpf/nI=
+github.com/hanzozt/transport/v2 v2.0.217/go.mod h1:1QgPYsiwa5xkazsVn/YJgAHcqxJ9dSICH6AXjpYaMCk=
 github.com/hanzozt/x509-claims v1.0.5 h1:h3pDfAXrGodYxgWHwlb4ZeqFmBMsecDWWKGdwZrD9x8=
 github.com/hanzozt/x509-claims v1.0.5/go.mod h1:cGq0S4RGyNbLF2HZopE5gqlLT7m8MQdWcX9LSdaMwls=
 github.com/hanzozt/xweb/v3 v3.0.5 h1:9/cT+Wgd4l4zyK+CNJ1B8NcCtl3YUeb3q4rMfNXTVNc=
