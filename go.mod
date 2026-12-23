@@ -8,14 +8,14 @@ require (
 	github.com/go-kit/kit v0.13.0
 	github.com/hanzoai/egress v0.2.7
 	github.com/hanzoai/ingress-parser v0.2.3
-	github.com/hanzozt/transport/v2 v2.0.221
+	github.com/hanzozt/transport/v2 v2.0.222
 	github.com/hanzozt/zt/v2 v2.0.2-0.20261223101918-c62056159eeb
 	github.com/michaelquigley/pfxlog v1.0.0
 	github.com/rs/zerolog v1.34.0
 	github.com/sirupsen/logrus v1.9.4
 	github.com/spf13/cobra v1.10.2
 	github.com/spiffe/go-spiffe/v2 v2.6.0
-	hanzo.ai/fabric v0.1.2
+	hanzo.ai/fabric v0.1.3-0.20261223063440-9dd015d0af31
 	hanzo.ai/ingress v1.10.36-0.20261223101919-d15ce34febe7
 	hanzo.ai/status v1.1.31
 )
