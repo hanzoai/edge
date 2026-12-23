@@ -10,7 +10,7 @@ resolver = "2"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
-repository = "https://github.com/hanzoai/edge"
+repository = "https://git.hanzo.ai/hanzoai/edge"
 description = "Hanzo Edge - On-device AI inference runtime"
 
 [workspace.dependencies]

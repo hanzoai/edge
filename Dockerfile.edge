@@ -30,7 +30,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
       -o /hanzo-edge ./cmd/edge
 
 FROM oci.hanzo.ai/hanzoai/os:static
-LABEL org.opencontainers.image.source="https://github.com/hanzoai/edge"
+LABEL org.opencontainers.image.source="https://git.hanzo.ai/hanzoai/edge"
 LABEL org.opencontainers.image.title="Hanzo Edge"
 LABEL org.opencontainers.image.description="Unified sovereign edge plane composing hanzoai/ingress, hanzoai/status, hanzoai/egress, hanzozt/zt, and hanzoai/fabric (*.zt)"
 COPY --from=builder /hanzo-edge /usr/local/bin/hanzo-edge
