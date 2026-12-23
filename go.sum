@@ -914,6 +914,8 @@ github.com/hanzozt/transport/v2 v2.0.219 h1:sPOl0vuU/Z9/bwnI4oEwthV4ukd5ffyxo21F
 github.com/hanzozt/transport/v2 v2.0.219/go.mod h1:lud32VknT/1JPg2+7GnOoDOJdWW1xThGKJyGZiOcSv0=
 github.com/hanzozt/transport/v2 v2.0.221 h1:JWJahdTRKoo/696a0upchgg2kRPnebzavL5mDgZu+0c=
 github.com/hanzozt/transport/v2 v2.0.221/go.mod h1:lud32VknT/1JPg2+7GnOoDOJdWW1xThGKJyGZiOcSv0=
+github.com/hanzozt/transport/v2 v2.0.222 h1:2sKLNF1f0aTdzDaAHuOggGAMw5yjfzSqWNmU7zyabqA=
+github.com/hanzozt/transport/v2 v2.0.222/go.mod h1:lud32VknT/1JPg2+7GnOoDOJdWW1xThGKJyGZiOcSv0=
 github.com/hanzozt/x509-claims v1.0.5 h1:h3pDfAXrGodYxgWHwlb4ZeqFmBMsecDWWKGdwZrD9x8=
 github.com/hanzozt/x509-claims v1.0.5/go.mod h1:cGq0S4RGyNbLF2HZopE5gqlLT7m8MQdWcX9LSdaMwls=
 github.com/hanzozt/xweb/v3 v3.0.5 h1:9/cT+Wgd4l4zyK+CNJ1B8NcCtl3YUeb3q4rMfNXTVNc=
@@ -2436,6 +2438,8 @@ hanzo.ai/fabric v0.1.1 h1:twg44zwl+50DK4RIY0GIzQH/KgZ9eUh5BZ4KmuhCEDs=
 hanzo.ai/fabric v0.1.1/go.mod h1:WS3pbiCIoJLEOu4NVWMSa7NQPTDTHe36LjevPdrr8Ec=
 hanzo.ai/fabric v0.1.2 h1:ElY+fgbZ03BuTLTxRTsn4MN3mvy7d/6tdHGFlW3LiNs=
 hanzo.ai/fabric v0.1.2/go.mod h1:ojYB3rJwJbYecjBa4UgjOihpup8nnGt5P5MbWo7pj7A=
+hanzo.ai/fabric v0.1.3-0.20261223063440-9dd015d0af31 h1:FJGuHc2w/jEZm32c2PyiqR11IWNmzhU5OOIRDImax8E=
+hanzo.ai/fabric v0.1.3-0.20261223063440-9dd015d0af31/go.mod h1:ojYB3rJwJbYecjBa4UgjOihpup8nnGt5P5MbWo7pj7A=
 hanzo.ai/ha v1.1.4 h1:q3luueZpHNOd/z1hZBnvm4BIDQweMWjxFNikxoPXY8c=
 hanzo.ai/ha v1.1.4/go.mod h1:xlONx35+dIWAij9JIaDF+/PHMreJiPdQImZZwrTQeGk=
 hanzo.ai/ingress v1.10.35 h1:angqOhB9P8yPSp0nxvToPjuGNgr22EAsz8ksfGZ57NQ=
