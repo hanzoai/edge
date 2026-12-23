@@ -926,6 +926,8 @@ github.com/hanzozt/zt/v2 v2.0.2-0.20261223052056-b64e5dc2e140 h1:XRdflHi1XL3ikIu
 github.com/hanzozt/zt/v2 v2.0.2-0.20261223052056-b64e5dc2e140/go.mod h1:Tx33e8NUVxKmVhjeyDaTfiastacReZGL8hLW3W3TUaw=
 github.com/hanzozt/zt/v2 v2.0.2-0.20261223055047-b498912cdc78 h1:kCXaqT5OpL2W6Ud6l/JYCQlbZDls9qoKVnPh4WqrsL0=
 github.com/hanzozt/zt/v2 v2.0.2-0.20261223055047-b498912cdc78/go.mod h1:mBE+MK3T1W52KrpXCPN2z7Cq3FfDEhGzMkhFEJgXGlY=
+github.com/hanzozt/zt/v2 v2.0.2-0.20261223083040-807476a32b73 h1:qLpx2s29ejuxXhdLPnq5/vqnbp6Zfljyvu7yZnIjQJM=
+github.com/hanzozt/zt/v2 v2.0.2-0.20261223083040-807476a32b73/go.mod h1:mBE+MK3T1W52KrpXCPN2z7Cq3FfDEhGzMkhFEJgXGlY=
 github.com/hashicorp/consul/api v1.1.0/go.mod h1:VmuI/Lkw1nC05EYQWNKwWGbkg+FbDBtguAZLlVdkD9Q=
 github.com/hashicorp/consul/api v1.10.1/go.mod h1:XjsvQN+RJGWI2TWy1/kqaE16HrR2J/FWgkYjdZQsX9M=
 github.com/hashicorp/consul/sdk v0.1.1/go.mod h1:VKf9jXwCTEY1QZP2MOLRhb5i/I/ssyNV1vwHyQBF0x8=
