@@ -15,8 +15,8 @@ require (
 	github.com/sirupsen/logrus v1.9.4
 	github.com/spf13/cobra v1.10.2
 	github.com/spiffe/go-spiffe/v2 v2.6.0
-	hanzo.ai/fabric v0.1.1
-	hanzo.ai/ingress v1.10.36-0.20261223025435-7233c6b38139
+	hanzo.ai/fabric v0.1.2
+	hanzo.ai/ingress v1.10.36-0.20261223051352-bc4afe350557
 	hanzo.ai/status v1.1.31
 )
 
