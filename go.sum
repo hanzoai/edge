@@ -2454,8 +2454,8 @@ hanzo.ai/ingress v1.10.36-0.20261223052751-20ba3dee2554 h1:Mm5MwUdyEFNfq/+hp7Ldw
 hanzo.ai/ingress v1.10.36-0.20261223052751-20ba3dee2554/go.mod h1:nh70QGVcgGQYqG0NwMotS+dYFvuVnNG1OocXNxRF7O4=
 hanzo.ai/ingress v1.10.36-0.20261223092602-545443246e4f h1:4gW24qdmRsNhfodRbDjO3vPIefcEJ/L2WQHRWuEbQwY=
 hanzo.ai/ingress v1.10.36-0.20261223092602-545443246e4f/go.mod h1:nh70QGVcgGQYqG0NwMotS+dYFvuVnNG1OocXNxRF7O4=
-hanzo.ai/ingress v1.10.36-0.20261223101919-d15ce34febe7 h1:nwD6RtzP65BOAdpHorOF2Wyzy9xtgVUZCHsaClQoRKw=
-hanzo.ai/ingress v1.10.36-0.20261223101919-d15ce34febe7/go.mod h1:nh70QGVcgGQYqG0NwMotS+dYFvuVnNG1OocXNxRF7O4=
+hanzo.ai/ingress v1.10.36-0.20261225041304-5b910850ac8d h1:WrQhAILjPJ5ELRRBa8MJwxvb8lxq7iQrpxkR2Mr60q4=
+hanzo.ai/ingress v1.10.36-0.20261225041304-5b910850ac8d/go.mod h1:nh70QGVcgGQYqG0NwMotS+dYFvuVnNG1OocXNxRF7O4=
 hanzo.ai/kms/sdk/go v1.1.10 h1:XpqjFm3ouSleuNmkHxO0Nvhwts40LCcLjnwg9D4MFIY=
 hanzo.ai/kms/sdk/go v1.1.10/go.mod h1:RVF3TOCxA31XH2VZ3T07AbQkcts2aZ+Dg6DlUi3dkAM=
 hanzo.ai/outbound v1.0.1 h1:+Oe2Xzx9DQxgdd1xfg7w/FasRtaPhKZW01tgZ1Jwct4=

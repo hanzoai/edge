@@ -16,7 +16,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spiffe/go-spiffe/v2 v2.6.0
 	hanzo.ai/fabric v0.1.3-0.20261223063440-9dd015d0af31
-	hanzo.ai/ingress v1.10.36-0.20261223101919-d15ce34febe7
+	hanzo.ai/ingress v1.10.36-0.20261225041304-5b910850ac8d
 	hanzo.ai/status v1.1.31
 )
 
