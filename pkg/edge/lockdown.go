@@ -3,6 +3,7 @@ package edge
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strings"
 )
@@ -29,7 +30,17 @@ func ValidateLoopbackAddr(addr string) error {
 // Direct Kubernetes cluster DNS (*.svc.cluster.local), internal hostnames,
 // and RFC1918 LAN IPs are rejected fail-closed.
 func ValidateZTBackendURL(rawURL string) error {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
+	s := strings.TrimSpace(rawURL)
+	if scheme, host, ok := fastSplitURLSchemeHost(s); ok {
+		if strings.EqualFold(scheme, "zt") {
+			return nil
+		}
+		if isLoopbackHost(host) || hasZTSuffix(host) {
+			return nil
+		}
+		return fmt.Errorf("backend host %q rejected: edge requires loopback or Pure-PQ hanzozt (*.zt / zt://) fabric", strings.ToLower(host))
+	}
+	u, err := url.Parse(s)
 	if err != nil {
 		return fmt.Errorf("invalid backend URL %q: %w", rawURL, err)
 	}
@@ -52,11 +63,73 @@ func ValidateZTBackendURL(rawURL string) error {
 	return fmt.Errorf("backend host %q rejected: edge requires loopback or Pure-PQ hanzozt (*.zt / zt://) fabric", host)
 }
 
+// fastSplitURLSchemeHost extracts scheme and hostname from clean authority URLs
+// without allocating *url.URL. Any URL with control chars, userinfo, brackets,
+// or ambiguous syntax falls back to url.Parse.
+func fastSplitURLSchemeHost(s string) (scheme, host string, ok bool) {
+	idx := strings.Index(s, "://")
+	if idx <= 0 {
+		return "", "", false
+	}
+	scheme = s[:idx]
+	if !validURLScheme(scheme) {
+		return "", "", false
+	}
+	rest := s[idx+3:]
+	// Reject control characters anywhere in the URL.
+	for i := 0; i < len(rest); i++ {
+		if rest[i] < 0x20 || rest[i] == 0x7f || rest[i] == ' ' {
+			return "", "", false
+		}
+	}
+	// Authority ends at '/', '?', or '#'.
+	auth := rest
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		auth = rest[:i]
+	}
+	if auth == "" || strings.IndexByte(auth, '@') >= 0 || strings.IndexByte(auth, '[') >= 0 {
+		return "", "", false
+	}
+	host = auth
+	if ci := strings.IndexByte(auth, ':'); ci >= 0 {
+		port := auth[ci+1:]
+		for i := 0; i < len(port); i++ {
+			if port[i] < '0' || port[i] > '9' {
+				return "", "", false
+			}
+		}
+		host = auth[:ci]
+	}
+	if host == "" {
+		return "", "", false
+	}
+	return scheme, host, true
+}
+
+func validURLScheme(s string) bool {
+	c0 := s[0]
+	if !((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z')) {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func hasZTSuffix(host string) bool {
+	n := len(host)
+	return n >= 3 && host[n-3] == '.' && (host[n-2] == 'z' || host[n-2] == 'Z') && (host[n-1] == 't' || host[n-1] == 'T')
+}
+
 func isLoopbackHost(host string) bool {
-	h := strings.ToLower(strings.TrimSpace(host))
-	if h == "localhost" {
+	h := strings.TrimSpace(host)
+	if strings.EqualFold(h, "localhost") {
 		return true
 	}
-	ip := net.ParseIP(h)
-	return ip != nil && ip.IsLoopback()
+	addr, err := netip.ParseAddr(h)
+	return err == nil && addr.IsLoopback()
 }
