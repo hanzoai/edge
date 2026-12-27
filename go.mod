@@ -18,14 +18,11 @@ require (
 	github.com/spf13/cobra v1.10.2
 	hanzo.ai/fabric v0.1.3-0.20261223063440-9dd015d0af31
 	hanzo.ai/ingress v1.10.36-0.20261227100111-d62f2a22b679
-	hanzo.ai/status v1.1.31
+	hanzo.ai/status v1.1.32-0.20261227111453-5ae91af9a983
 	lux.network/crypto v1.20.18
 )
 
 require (
-	cloud.google.com/go/auth v0.20.0 // indirect
-	cloud.google.com/go/auth/oauth2adapt v0.2.8 // indirect
-	cloud.google.com/go/compute/metadata v0.9.0 // indirect
 	code.gitea.io/sdk/gitea v0.24.1 // indirect
 	dario.cat/mergo v1.0.2 // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
@@ -189,10 +186,7 @@ require (
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/go-github/v48 v48.2.0 // indirect
 	github.com/google/go-querystring v1.2.0 // indirect
-	github.com/google/s2a-go v0.1.9 // indirect
 	github.com/google/uuid v1.6.1-0.20241114170450-2d3c2a9cc518 // indirect
-	github.com/googleapis/enterprise-certificate-proxy v0.3.14 // indirect
-	github.com/googleapis/gax-go/v2 v2.21.0 // indirect
 	github.com/gorilla/handlers v1.5.2 // indirect
 	github.com/gorilla/mux v1.8.1 // indirect
 	github.com/gorilla/rpc v1.2.1 // indirect
@@ -412,7 +406,6 @@ require (
 	go.mozilla.org/pkcs7 v0.9.0 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/contrib/bridges/otellogrus v0.13.0 // indirect
-	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.69.0 // indirect
 	go.opentelemetry.io/contrib/propagators/autoprop v0.63.0 // indirect
 	go.opentelemetry.io/contrib/propagators/aws v1.38.0 // indirect
 	go.opentelemetry.io/contrib/propagators/b3 v1.39.0 // indirect
@@ -447,8 +440,6 @@ require (
 	golang.org/x/tools v0.47.0 // indirect
 	gomodules.xyz/jsonpatch/v2 v2.4.0 // indirect
 	gonum.org/v1/gonum v0.17.0 // indirect
-	google.golang.org/api v0.275.0 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20260622175928-b703f567277d // indirect
 	google.golang.org/grpc v1.82.1 // indirect
 	google.golang.org/protobuf v1.36.12-0.20260120151049-f2248ac996af // indirect
 	gopkg.in/AlecAivazis/survey.v1 v1.8.8 // indirect
@@ -504,7 +495,7 @@ require (
 	lux.network/magnetar v1.4.2 // indirect
 	lux.network/math v1.5.6 // indirect
 	lux.network/mdns v0.2.2 // indirect
-	lux.network/metric v1.11.5 // indirect
+	lux.network/metric v1.11.6-0.20261227102854-8b26db7e9205 // indirect
 	lux.network/mlwe v0.3.1 // indirect
 	lux.network/mock v0.2.1 // indirect
 	lux.network/pulsar v1.9.8 // indirect
@@ -513,7 +504,7 @@ require (
 	lux.network/tls v1.1.3 // indirect
 	lux.network/trace v1.4.1 // indirect
 	lux.network/zap v1.2.15-0.20261227074439-9babd1952550 // indirect
-	lux.network/zapdb v1.10.8 // indirect
+	lux.network/zapdb v1.10.10-0.20261227105029-ff2dd90b4b08 // indirect
 	modernc.org/libc v1.72.3 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
