@@ -18,7 +18,6 @@ import (
 	"github.com/hanzoai/ingress-parser/cli"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
-	"github.com/spiffe/go-spiffe/v2/workloadapi"
 	ingresscmd "hanzo.ai/ingress/cmd"
 	tcli "hanzo.ai/ingress/pkg/cli"
 	"hanzo.ai/ingress/pkg/config/dynamic"
@@ -176,20 +175,16 @@ func buildIngressServer(ctx context.Context, cfg *static.Configuration) (*server
 		return nil, err
 	}
 
-	var spiffeSrc *workloadapi.X509Source
 	if cfg.Spiffe != nil && cfg.Spiffe.WorkloadAPIAddr != "" {
-		spiffeSrc, err = workloadapi.NewX509Source(ctx, workloadapi.WithClientOptions(workloadapi.WithAddr(cfg.Spiffe.WorkloadAPIAddr)))
-		if err != nil {
-			return nil, err
-		}
+		return nil, fmt.Errorf("SPIFFE workloadAPI over gRPC has been removed; use native Pure-PQ mTLS / ZAP identity")
 	}
 
-	transportManager := service.NewTransportManager(spiffeSrc)
+	transportManager := service.NewTransportManager(nil)
 	var proxyBuilder service.ProxyBuilder = httputil.NewProxyBuilder(transportManager, semConv)
 	if cfg.Experimental != nil && cfg.Experimental.FastProxy != nil {
 		proxyBuilder = proxy.NewSmartBuilder(transportManager, proxyBuilder, *cfg.Experimental.FastProxy)
 	}
-	dialerManager := tcp.NewDialerManager(spiffeSrc)
+	dialerManager := tcp.NewDialerManager(nil)
 
 	var acmeHTTP http.Handler
 	for _, p := range acmeProviders {
