@@ -11,7 +11,7 @@ require (
 	github.com/hanzoai/ingress-parser v0.2.3
 	github.com/hanzoai/jwt v1.0.1
 	github.com/hanzozt/transport/v2 v2.0.222
-	github.com/hanzozt/zt/v2 v2.0.2-0.20261225033224-0439866eb056
+	github.com/hanzozt/zt/v2 v2.0.2-0.20261228033933-3dc11240b16d
 	github.com/michaelquigley/pfxlog v1.0.0
 	github.com/rs/zerolog v1.34.0
 	github.com/sirupsen/logrus v1.9.4
