@@ -1,0 +1,362 @@
+package edge
+
+import (
+	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/fullsailor/pkcs7"
+	"github.com/hanzozt/edge-api/rest_util"
+	"github.com/hanzozt/identity"
+	apis "github.com/hanzozt/sdk-golang/edge-apis"
+	sdkzt "github.com/hanzozt/sdk-golang/zt"
+	"github.com/hanzozt/transport/v2"
+	transporttls "github.com/hanzozt/transport/v2/tls"
+	"github.com/hanzozt/zt/v2/common/pqtls"
+	"hanzo.ai/fabric"
+)
+
+func generateTestMLDSA65PKI(t *testing.T) (caCert *x509.Certificate, caPool *x509.CertPool, caPEM []byte, serverCert *x509.Certificate, serverPriv *mldsa.PrivateKey, serverCertPEM, serverKeyPEM []byte, clientCert *x509.Certificate, clientPriv *mldsa.PrivateKey) {
+	t.Helper()
+
+	caPriv, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatalf("generate CA key: %v", err)
+	}
+	caTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "edge-zt-pq-ca"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, caPriv.Public(), caPriv)
+	if err != nil {
+		t.Fatalf("create CA cert: %v", err)
+	}
+	caCert, err = x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatalf("parse CA cert: %v", err)
+	}
+	caPool = x509.NewCertPool()
+	caPool.AddCert(caCert)
+	caPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
+
+	issueLeaf := func(serial int64, cn string, eku []x509.ExtKeyUsage) (*x509.Certificate, *mldsa.PrivateKey, []byte, []byte) {
+		priv, err := mldsa.GenerateKey(mldsa.MLDSA65())
+		if err != nil {
+			t.Fatalf("generate leaf key %s: %v", cn, err)
+		}
+		tmpl := &x509.Certificate{
+			SerialNumber:          big.NewInt(serial),
+			Subject:               pkix.Name{CommonName: cn},
+			DNSNames:              []string{"localhost", cn},
+			IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
+			NotBefore:             time.Now().Add(-time.Hour),
+			NotAfter:              time.Now().Add(24 * time.Hour),
+			KeyUsage:              x509.KeyUsageDigitalSignature,
+			ExtKeyUsage:           eku,
+			BasicConstraintsValid: true,
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, priv.Public(), caPriv)
+		if err != nil {
+			t.Fatalf("create leaf cert %s: %v", cn, err)
+		}
+		leaf, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatalf("parse leaf cert %s: %v", cn, err)
+		}
+		keyBytes, err := x509.MarshalPKCS8PrivateKey(priv)
+		if err != nil {
+			t.Fatalf("marshal leaf key %s: %v", cn, err)
+		}
+		certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+		keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyBytes})
+		return leaf, priv, certPEM, keyPEM
+	}
+
+	serverCert, serverPriv, serverCertPEM, serverKeyPEM = issueLeaf(2, "127.0.0.1", []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth})
+	clientCert, clientPriv, _, _ = issueLeaf(3, "sdk-client", []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
+	return
+}
+
+func TestEmbeddedZTRouterAndSDKClientPurePQTLSHandshake(t *testing.T) {
+	initZTRuntime()
+
+	caCert, caPool, caPEM, serverCert, serverPriv, serverCertPEM, serverKeyPEM, clientCert, clientPriv := generateTestMLDSA65PKI(t)
+
+	// Load an identity using the exact PEM config path used by zt/router/env/config_edge.go
+	// and wrap it with WrapIdentityWithHybridPQInterop.
+	rawID, err := identity.LoadIdentity(identity.Config{
+		Cert:       "pem:" + string(serverCertPEM),
+		ServerCert: "pem:" + string(serverCertPEM),
+		Key:        "pem:" + string(serverKeyPEM),
+		CA:         "pem:" + string(caPEM),
+	})
+	if err != nil {
+		t.Fatalf("LoadIdentity: %v", err)
+	}
+	routerTokenID := identity.NewIdentity(pqtls.WrapIdentityWithHybridPQInterop(rawID))
+
+	// Reserve a free loopback port, then start the transport/v2 tls listener (:3022 path).
+	probeLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("allocate free port: %v", err)
+	}
+	addrStr := "tls:" + probeLn.Addr().String()
+	hostPort := probeLn.Addr().String()
+	_ = probeLn.Close()
+
+	parsedAddr, err := transport.ParseAddress(addrStr)
+	if err != nil {
+		t.Fatalf("ParseAddress(%q): %v", addrStr, err)
+	}
+
+	const proto = "zt-edge"
+	tcfg := transport.Configuration{
+		transport.KeyProtocol: []string{proto},
+	}
+
+	serverCurves := make(chan tls.CurveID, 4)
+	closer, err := parsedAddr.Listen("edge-router-pq-test", routerTokenID, func(conn transport.Conn) {
+		defer conn.Close()
+		if tlsConn, ok := conn.(*transporttls.Connection); ok {
+			serverCurves <- tlsConn.Conn.ConnectionState().CurveID
+		}
+		buf := make([]byte, 4)
+		if _, err := io.ReadFull(conn, buf); err == nil {
+			_, _ = conn.Write(buf)
+		}
+	}, tcfg)
+	if err != nil {
+		t.Fatalf("transport Listen(%s): %v", addrStr, err)
+	}
+	t.Cleanup(func() { _ = closer.Close() })
+
+	// 1. sdk-golang / transport/v2 client using identity.NewClientTokenIdentityWithPool
+	//    (identical to sdk-golang/zt.CtrlClient.GetIdentity()) succeeds and negotiates Pure MLKEM1024.
+	clientTokenID := identity.NewClientTokenIdentityWithPool([]*x509.Certificate{clientCert}, clientPriv, caPool)
+	cliConn, err := parsedAddr.Dial("sdk-client", clientTokenID, 5*time.Second, tcfg)
+	if err != nil {
+		t.Fatalf("sdk-golang transport Dial(%s) failed: %v", addrStr, err)
+	}
+	defer cliConn.Close()
+
+	tlsCliConn, ok := cliConn.(*transporttls.Connection)
+	if !ok {
+		t.Fatalf("expected *transporttls.Connection, got %T", cliConn)
+	}
+	cs := tlsCliConn.Conn.ConnectionState()
+	if cs.Version != tls.VersionTLS13 {
+		t.Fatalf("TLS version = %x, want TLS 1.3 (%x)", cs.Version, tls.VersionTLS13)
+	}
+	if cs.CurveID != tls.MLKEM1024 {
+		t.Fatalf("client negotiated CurveID = %v, want Pure MLKEM1024 (%v)", cs.CurveID, tls.MLKEM1024)
+	}
+	if _, err := cliConn.Write([]byte("ping")); err != nil {
+		t.Fatalf("write over PQ tunnel conn: %v", err)
+	}
+	reply := make([]byte, 4)
+	if _, err := io.ReadFull(cliConn, reply); err != nil {
+		t.Fatalf("read over PQ tunnel conn: %v", err)
+	}
+	if string(reply) != "ping" {
+		t.Fatalf("echo = %q, want %q", string(reply), "ping")
+	}
+	select {
+	case srvCurve := <-serverCurves:
+		if srvCurve != tls.MLKEM1024 {
+			t.Fatalf("server negotiated CurveID = %v, want Pure MLKEM1024 (%v)", srvCurve, tls.MLKEM1024)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for server TLS curve observation")
+	}
+
+	// 2. Hybrid-only (X25519MLKEM768) and classical clients must fail closed on :3022
+	//    under transport/v2@v2.0.222 Pure MLKEM1024 enforcement.
+	cliCertTLS := tls.Certificate{Certificate: [][]byte{clientCert.Raw}, PrivateKey: clientPriv}
+	for _, tc := range []struct {
+		name  string
+		minV  uint16
+		maxV  uint16
+		curve tls.CurveID
+	}{
+		{"X25519MLKEM768", tls.VersionTLS13, tls.VersionTLS13, tls.X25519MLKEM768},
+		{"X25519", tls.VersionTLS13, tls.VersionTLS13, tls.X25519},
+		{"CurveP256", tls.VersionTLS13, tls.VersionTLS13, tls.CurveP256},
+		{"TLS12", tls.VersionTLS12, tls.VersionTLS12, tls.X25519},
+	} {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			c, err := tls.Dial("tcp", hostPort, &tls.Config{
+				ServerName:       "127.0.0.1",
+				RootCAs:          caPool,
+				Certificates:     []tls.Certificate{cliCertTLS},
+				NextProtos:       []string{proto},
+				MinVersion:       tc.minV,
+				MaxVersion:       tc.maxV,
+				CurvePreferences: []tls.CurveID{tc.curve},
+			})
+			if err == nil {
+				_ = c.Close()
+				t.Fatalf("expected %s client to be rejected fail-closed on Pure MLKEM1024 router", tc.name)
+			}
+		})
+	}
+
+	// 3. Controller (:1280 xweb-style EnforceHybridPQInterop) + sdk-golang + fabric
+	//    PQ TLS handshake succeeds end-to-end with zero tls: handshake failure and
+	//    negotiates Pure MLKEM1024 once fabric's PQTLS config is active.
+	p7Bytes, err := pkcs7.DegenerateCertificate(caCert.Raw)
+	if err != nil {
+		t.Fatalf("DegenerateCertificate: %v", err)
+	}
+	p7B64 := base64.StdEncoding.EncodeToString(p7Bytes)
+
+	var ctrlMu sync.Mutex
+	var ctrlCurves []tls.CurveID
+	var authCurves []tls.CurveID
+	ctrlSrv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS != nil {
+			ctrlMu.Lock()
+			ctrlCurves = append(ctrlCurves, r.TLS.CurveID)
+			if strings.HasSuffix(r.URL.Path, "/authenticate") || strings.HasPrefix(r.URL.Path, "/.well-known/") {
+				authCurves = append(authCurves, r.TLS.CurveID)
+			}
+			ctrlMu.Unlock()
+		}
+		if r.URL.Path == "/.well-known/est/cacerts" {
+			_, _ = fmt.Fprint(w, p7B64)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/edge/client/v1/version":
+			_, _ = fmt.Fprint(w, `{"data":{"version":"v0","capabilities":[]},"meta":{}}`)
+		case "/edge/client/v1/authenticate":
+			_, _ = fmt.Fprint(w, `{"data":{"id":"s1","token":"session","identity":{"id":"i1","name":"sdk-client"}},"meta":{}}`)
+		case "/edge/client/v1/services":
+			_, _ = fmt.Fprint(w, `{"data":[],"meta":{"pagination":{"limit":500,"offset":0,"totalCount":0}}}`)
+		case "/edge/client/v1/current-identity/edge-routers":
+			_, _ = fmt.Fprint(w, `{"data":[],"meta":{}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	ctrlSrv.TLS = pqtls.EnforceHybridPQInterop(&tls.Config{
+		NextProtos:   []string{"h2", "http/1.1"},
+		Certificates: []tls.Certificate{{Certificate: [][]byte{serverCert.Raw}, PrivateKey: serverPriv}},
+	})
+	ctrlSrv.StartTLS()
+	defer ctrlSrv.Close()
+
+	cas, err := rest_util.GetControllerWellKnownCasWithTlsConfig(ctrlSrv.URL, fabric.NewPurePQTLSConfig(caPool))
+	if err != nil {
+		t.Fatalf("GetControllerWellKnownCasWithTlsConfig(PurePQ): %v", err)
+	}
+	if len(cas) == 0 {
+		t.Fatal("expected at least 1 CA from controller well-known est")
+	}
+	if _, err := rest_util.GetControllerWellKnownCasWithTlsConfig(ctrlSrv.URL, fabric.NewPQTLSConfig(caPool)); err != nil {
+		t.Fatalf("GetControllerWellKnownCasWithTlsConfig(HybridPQ): %v", err)
+	}
+
+	// 3a. sdkzt.NewContext (with sdk-golang@v1.6.4) + fabric.EnforcePQTLS against
+	//     controller :1280 (EnforceHybridPQInterop) succeeds with zero tls: handshake failure
+	//     and uses PQ-only TLS 1.3 (note Go 1.27 curvePreferenceOrder() prefers X25519MLKEM768
+	//     when both MLKEM1024 and X25519MLKEM768 are enabled).
+	cred := apis.NewCertCredentials([]*x509.Certificate{clientCert}, clientPriv)
+	cred.CaPool = caPool
+	ztx, err := sdkzt.NewContext(&sdkzt.Config{
+		ZtAPI:       ctrlSrv.URL + "/edge/client/v1",
+		Credentials: cred,
+	})
+	if err != nil {
+		t.Fatalf("sdkzt.NewContext: %v", err)
+	}
+	defer ztx.Close()
+
+	ctrl := ztx.(*sdkzt.ContextImpl).CtrlClt
+	ctrl.SetUseOidc(ctrl.API.ControllerSupportsOidc())
+	if ctrl.TlsAwareTransport != nil {
+		prev := ctrl.TlsAwareTransport.GetTlsClientConfig()
+		cfg := fabric.EnforcePQTLS(prev.Clone())
+		if cfg.RootCAs == nil {
+			cfg.RootCAs = caPool
+		}
+		ctrl.TlsAwareTransport.SetTlsClientConfig(cfg)
+		ctrl.TlsAwareTransport.CloseIdleConnections()
+	}
+
+	if err := ztx.Authenticate(); err != nil {
+		t.Fatalf("ztx.Authenticate failed: %v", err)
+	}
+
+	ctrlMu.Lock()
+	after3aCtrl := len(ctrlCurves)
+	after3aAuth := len(authCurves)
+	ctrlMu.Unlock()
+
+	// 3b. Pre-configured Pure-PQ Components (fabric.NewPurePQTLSConfig) negotiates Pure MLKEM1024
+	//     on every controller request (version, authenticate).
+	pqComp := apis.NewComponentsWithConfig(nil)
+	pqComp.TlsAwareTransport.SetTlsClientConfig(fabric.NewPurePQTLSConfig(caPool))
+	pqClient := apis.NewClientApiClientWithConfig(&apis.ApiClientConfig{
+		ApiUrls:    ctrl.ApiUrls,
+		CaPool:     caPool,
+		Components: pqComp,
+	})
+	pqClient.API.ControllerSupportsOidc()
+	if _, err := pqClient.Authenticate(cred, nil); err != nil {
+		t.Fatalf("pqClient.Authenticate failed: %v", err)
+	}
+
+	ctrlMu.Lock()
+	gotCtrl := append([]tls.CurveID(nil), ctrlCurves...)
+	gotAuth := append([]tls.CurveID(nil), authCurves...)
+	ctrlMu.Unlock()
+
+	if after3aCtrl < 3 || len(gotCtrl) <= after3aCtrl || len(gotAuth) <= after3aAuth {
+		t.Fatalf("expected controller TLS handshakes across all phases, got ctrl=%v (after3a=%d) auth=%v (after3a=%d)", gotCtrl, after3aCtrl, gotAuth, after3aAuth)
+	}
+	for _, cid := range gotCtrl {
+		if cid != tls.MLKEM1024 && cid != tls.X25519MLKEM768 {
+			t.Fatalf("controller CurveID = %v, want PQ KEM (MLKEM1024 or X25519MLKEM768)", cid)
+		}
+	}
+	if gotAuth[0] != tls.MLKEM1024 {
+		t.Fatalf("est/cacerts (NewPurePQTLSConfig) CurveID = %v, want Pure MLKEM1024", gotAuth[0])
+	}
+	for i, cid := range gotCtrl[after3aCtrl:] {
+		if cid != tls.MLKEM1024 {
+			t.Fatalf("Pure-PQ client request[%d] CurveID = %v, want Pure MLKEM1024", i, cid)
+		}
+	}
+
+	// Classical client must still be rejected fail-closed by controller :1280.
+	if badConn, badErr := tls.Dial("tcp", strings.TrimPrefix(ctrlSrv.URL, "https://"), &tls.Config{
+		ServerName:       "127.0.0.1",
+		RootCAs:          caPool,
+		MinVersion:       tls.VersionTLS13,
+		MaxVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519},
+	}); badErr == nil {
+		_ = badConn.Close()
+		t.Fatal("expected classical X25519 client to be rejected fail-closed by controller")
+	}
+}

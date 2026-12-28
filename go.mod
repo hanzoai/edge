@@ -4,20 +4,24 @@ go 1.27.1
 
 require (
 	github.com/TwiN/logr v0.3.1
+	github.com/fullsailor/pkcs7 v0.0.0-20190404230743-d7302db945fa
 	github.com/go-acme/lego/v4 v4.32.0
 	github.com/go-kit/kit v0.13.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/hanzoai/egress v0.2.7
 	github.com/hanzoai/ingress-parser v0.2.3
 	github.com/hanzoai/jwt v1.0.1
+	github.com/hanzozt/edge-api v0.27.7
+	github.com/hanzozt/identity v1.0.130
+	github.com/hanzozt/sdk-golang v1.6.4
 	github.com/hanzozt/transport/v2 v2.0.222
-	github.com/hanzozt/zt/v2 v2.0.2-0.20261228042928-ac9d0f496620
+	github.com/hanzozt/zt/v2 v2.0.2-0.20261228203513-ca44fd9c4574
 	github.com/michaelquigley/pfxlog v1.0.0
 	github.com/rs/zerolog v1.34.0
 	github.com/sirupsen/logrus v1.9.4
 	github.com/spf13/cobra v1.10.2
 	hanzo.ai/fabric v0.1.3-0.20261223063440-9dd015d0af31
-	hanzo.ai/ingress v1.10.36-0.20261227100111-d62f2a22b679
+	hanzo.ai/ingress v1.10.36-0.20261228203022-f4fa3620e2ad
 	hanzo.ai/status v1.1.32-0.20261228080800-411680c61843
 	lux.network/crypto v1.20.18
 )
@@ -129,7 +133,6 @@ require (
 	github.com/fatih/structs v1.1.0 // indirect
 	github.com/felixge/httpsnoop v1.0.4 // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
-	github.com/fullsailor/pkcs7 v0.0.0-20190404230743-d7302db945fa // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.13 // indirect
 	github.com/gage-technologies/mistral-go v1.1.0 // indirect
@@ -211,12 +214,9 @@ require (
 	github.com/hanzozt/agent v1.0.35 // indirect
 	github.com/hanzozt/channel/v4 v4.3.10 // indirect
 	github.com/hanzozt/dilithium v0.3.7 // indirect
-	github.com/hanzozt/edge-api v0.27.7 // indirect
 	github.com/hanzozt/foundation/v2 v2.0.92 // indirect
-	github.com/hanzozt/identity v1.0.129 // indirect
 	github.com/hanzozt/jwks v1.0.8 // indirect
 	github.com/hanzozt/metrics v1.4.6 // indirect
-	github.com/hanzozt/sdk-golang v1.6.3 // indirect
 	github.com/hanzozt/secretstream v0.1.51 // indirect
 	github.com/hanzozt/storage v0.4.40 // indirect
 	github.com/hanzozt/x509-claims v1.0.5 // indirect
@@ -310,7 +310,6 @@ require (
 	github.com/oschwald/geoip2-golang v1.11.0 // indirect
 	github.com/oschwald/maxminddb-golang v1.13.1 // indirect
 	github.com/ovh/go-ovh v1.9.0 // indirect
-	github.com/parallaxsecond/parsec-client-go v0.0.0-20221025095442-f0a77d263cf9 // indirect
 	github.com/patrickmn/go-cache v2.1.0+incompatible // indirect
 	github.com/pelletier/go-toml/v2 v2.3.0 // indirect
 	github.com/petar-dambovaliev/aho-corasick v0.0.0-20250424160509-463d218d4745 // indirect
