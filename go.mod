@@ -13,14 +13,15 @@ require (
 	github.com/hanzoai/jwt v1.0.1
 	github.com/hanzozt/edge-api v0.27.7
 	github.com/hanzozt/identity v1.0.130
-	github.com/hanzozt/sdk-golang v1.6.4
+	github.com/hanzozt/sdk-golang v1.6.6
 	github.com/hanzozt/transport/v2 v2.0.222
-	github.com/hanzozt/zt/v2 v2.0.2-0.20261228203513-ca44fd9c4574
+	github.com/hanzozt/zt/v2 v2.0.2-0.20261228212801-c7d4d221c831
 	github.com/michaelquigley/pfxlog v1.0.0
 	github.com/rs/zerolog v1.34.0
 	github.com/sirupsen/logrus v1.9.4
 	github.com/spf13/cobra v1.10.2
-	hanzo.ai/fabric v0.1.3-0.20261223063440-9dd015d0af31
+	golang.org/x/oauth2 v0.37.0
+	hanzo.ai/fabric v0.1.5
 	hanzo.ai/ingress v1.10.36-0.20261228203022-f4fa3620e2ad
 	hanzo.ai/status v1.1.32-0.20261228080800-411680c61843
 	lux.network/crypto v1.20.18
@@ -212,7 +213,7 @@ require (
 	github.com/hanzos3/go v1.0.2 // indirect
 	github.com/hanzos3/md5-simd v1.1.3 // indirect
 	github.com/hanzozt/agent v1.0.35 // indirect
-	github.com/hanzozt/channel/v4 v4.3.10 // indirect
+	github.com/hanzozt/channel/v4 v4.3.12 // indirect
 	github.com/hanzozt/dilithium v0.3.7 // indirect
 	github.com/hanzozt/foundation/v2 v2.0.92 // indirect
 	github.com/hanzozt/jwks v1.0.8 // indirect
@@ -430,7 +431,6 @@ require (
 	golang.org/x/image v0.41.0 // indirect
 	golang.org/x/mod v0.37.0 // indirect
 	golang.org/x/net v0.57.0 // indirect
-	golang.org/x/oauth2 v0.37.0 // indirect
 	golang.org/x/sync v0.22.0 // indirect
 	golang.org/x/sys v0.47.0 // indirect
 	golang.org/x/term v0.45.0 // indirect

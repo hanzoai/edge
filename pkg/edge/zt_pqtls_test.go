@@ -1,12 +1,14 @@
 package edge
 
 import (
+	"context"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -27,10 +29,11 @@ import (
 	"github.com/hanzozt/transport/v2"
 	transporttls "github.com/hanzozt/transport/v2/tls"
 	"github.com/hanzozt/zt/v2/common/pqtls"
+	"golang.org/x/oauth2"
 	"hanzo.ai/fabric"
 )
 
-func generateTestMLDSA65PKI(t *testing.T) (caCert *x509.Certificate, caPool *x509.CertPool, caPEM []byte, serverCert *x509.Certificate, serverPriv *mldsa.PrivateKey, serverCertPEM, serverKeyPEM []byte, clientCert *x509.Certificate, clientPriv *mldsa.PrivateKey) {
+func generateTestMLDSA65PKI(t *testing.T) (caCert *x509.Certificate, caPool *x509.CertPool, caPEM []byte, serverCert *x509.Certificate, serverPriv *mldsa.PrivateKey, serverCertPEM, serverKeyPEM []byte, clientCert *x509.Certificate, clientPriv *mldsa.PrivateKey, clientCertPEM []byte) {
 	t.Helper()
 
 	caPriv, err := mldsa.GenerateKey(mldsa.MLDSA65())
@@ -92,14 +95,14 @@ func generateTestMLDSA65PKI(t *testing.T) (caCert *x509.Certificate, caPool *x50
 	}
 
 	serverCert, serverPriv, serverCertPEM, serverKeyPEM = issueLeaf(2, "127.0.0.1", []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth})
-	clientCert, clientPriv, _, _ = issueLeaf(3, "sdk-client", []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
+	clientCert, clientPriv, clientCertPEM, _ = issueLeaf(3, "sdk-client", []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
 	return
 }
 
 func TestEmbeddedZTRouterAndSDKClientPurePQTLSHandshake(t *testing.T) {
 	initZTRuntime()
 
-	caCert, caPool, caPEM, serverCert, serverPriv, serverCertPEM, serverKeyPEM, clientCert, clientPriv := generateTestMLDSA65PKI(t)
+	caCert, caPool, caPEM, serverCert, serverPriv, serverCertPEM, serverKeyPEM, clientCert, clientPriv, clientCertPEM := generateTestMLDSA65PKI(t)
 
 	// Load an identity using the exact PEM config path used by zt/router/env/config_edge.go
 	// and wrap it with WrapIdentityWithHybridPQInterop.
@@ -219,51 +222,74 @@ func TestEmbeddedZTRouterAndSDKClientPurePQTLSHandshake(t *testing.T) {
 		})
 	}
 
-	// 3. Controller (:1280 xweb-style EnforceHybridPQInterop) + sdk-golang + fabric
-	//    PQ TLS handshake succeeds end-to-end with zero tls: handshake failure and
-	//    negotiates Pure MLKEM1024 once fabric's PQTLS config is active.
+	// 3. Controller servers:
+	//    - ctrlSrv (:1280 xweb-style EnforceHybridPQInterop: MLKEM1024 + X25519MLKEM768)
+	//    - strictSrv (strict EnforceStrictPQ: Pure MLKEM1024 only)
+	//    Verify BOTH sdkzt.NewContext (with sdk-golang@v1.6.6 7a34be1 BEFORE calling
+	//    fabric.EnforcePQTLS) AND fabric.Open / fabric.EnforcePQTLS / fabric.DialContext
+	//    succeed cleanly with zero tls: handshake failure.
 	p7Bytes, err := pkcs7.DegenerateCertificate(caCert.Raw)
 	if err != nil {
 		t.Fatalf("DegenerateCertificate: %v", err)
 	}
 	p7B64 := base64.StdEncoding.EncodeToString(p7Bytes)
 
-	var ctrlMu sync.Mutex
-	var ctrlCurves []tls.CurveID
-	var authCurves []tls.CurveID
-	ctrlSrv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.TLS != nil {
-			ctrlMu.Lock()
-			ctrlCurves = append(ctrlCurves, r.TLS.CurveID)
-			if strings.HasSuffix(r.URL.Path, "/authenticate") || strings.HasPrefix(r.URL.Path, "/.well-known/") {
-				authCurves = append(authCurves, r.TLS.CurveID)
+	newMockController := func(enforce func(*tls.Config) *tls.Config) (*httptest.Server, *sync.Mutex, *[]tls.CurveID, *[]tls.CurveID) {
+		var mu sync.Mutex
+		var curves []tls.CurveID
+		var authCurves []tls.CurveID
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.TLS != nil {
+				mu.Lock()
+				curves = append(curves, r.TLS.CurveID)
+				if strings.HasSuffix(r.URL.Path, "/authenticate") || strings.HasPrefix(r.URL.Path, "/.well-known/") {
+					authCurves = append(authCurves, r.TLS.CurveID)
+				}
+				mu.Unlock()
 			}
-			ctrlMu.Unlock()
-		}
-		if r.URL.Path == "/.well-known/est/cacerts" {
-			_, _ = fmt.Fprint(w, p7B64)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/edge/client/v1/version":
-			_, _ = fmt.Fprint(w, `{"data":{"version":"v0","capabilities":[]},"meta":{}}`)
-		case "/edge/client/v1/authenticate":
-			_, _ = fmt.Fprint(w, `{"data":{"id":"s1","token":"session","identity":{"id":"i1","name":"sdk-client"}},"meta":{}}`)
-		case "/edge/client/v1/services":
-			_, _ = fmt.Fprint(w, `{"data":[],"meta":{"pagination":{"limit":500,"offset":0,"totalCount":0}}}`)
-		case "/edge/client/v1/current-identity/edge-routers":
-			_, _ = fmt.Fprint(w, `{"data":[],"meta":{}}`)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	ctrlSrv.TLS = pqtls.EnforceHybridPQInterop(&tls.Config{
-		NextProtos:   []string{"h2", "http/1.1"},
-		Certificates: []tls.Certificate{{Certificate: [][]byte{serverCert.Raw}, PrivateKey: serverPriv}},
-	})
-	ctrlSrv.StartTLS()
+			if r.URL.Path == "/.well-known/est/cacerts" {
+				_, _ = fmt.Fprint(w, p7B64)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/edge/client/v1/version":
+				_, _ = fmt.Fprint(w, `{"data":{"version":"v0","capabilities":[]},"meta":{}}`)
+			case "/edge/client/v1/authenticate":
+				_, _ = fmt.Fprint(w, `{"data":{"id":"s1","token":"session","identity":{"id":"i1","name":"sdk-client"}},"meta":{}}`)
+			case "/edge/client/v1/current-api-session/certificates":
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"data": map[string]any{
+						"id":          "c1",
+						"cas":         "",
+						"certificate": string(clientCertPEM),
+					},
+					"meta": map[string]any{},
+				})
+			case "/edge/client/v1/services":
+				_, _ = fmt.Fprint(w, `{"data":[],"meta":{"pagination":{"limit":500,"offset":0,"totalCount":0}}}`)
+			case "/edge/client/v1/current-identity/edge-routers":
+				_, _ = fmt.Fprint(w, `{"data":[],"meta":{}}`)
+			case "/edge/client/v1/current-identity/service-updates":
+				_, _ = fmt.Fprint(w, `{"data":{"lastChangeAt":"2026-01-01T00:00:00Z"},"meta":{}}`)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		srv.TLS = enforce(&tls.Config{
+			NextProtos:   []string{"h2", "http/1.1"},
+			Certificates: []tls.Certificate{{Certificate: [][]byte{serverCert.Raw}, PrivateKey: serverPriv}},
+		})
+		srv.StartTLS()
+		return srv, &mu, &curves, &authCurves
+	}
+
+	ctrlSrv, ctrlMu, ctrlCurves, authCurves := newMockController(pqtls.EnforceHybridPQInterop)
 	defer ctrlSrv.Close()
+
+	strictSrv, strictMu, strictCurves, strictAuthCurves := newMockController(pqtls.EnforceStrictPQ)
+	defer strictSrv.Close()
 
 	cas, err := rest_util.GetControllerWellKnownCasWithTlsConfig(ctrlSrv.URL, fabric.NewPurePQTLSConfig(caPool))
 	if err != nil {
@@ -276,12 +302,45 @@ func TestEmbeddedZTRouterAndSDKClientPurePQTLSHandshake(t *testing.T) {
 		t.Fatalf("GetControllerWellKnownCasWithTlsConfig(HybridPQ): %v", err)
 	}
 
-	// 3a. sdkzt.NewContext (with sdk-golang@v1.6.4) + fabric.EnforcePQTLS against
-	//     controller :1280 (EnforceHybridPQInterop) succeeds with zero tls: handshake failure
-	//     and uses PQ-only TLS 1.3 (note Go 1.27 curvePreferenceOrder() prefers X25519MLKEM768
-	//     when both MLKEM1024 and X25519MLKEM768 are enabled).
 	cred := apis.NewCertCredentials([]*x509.Certificate{clientCert}, clientPriv)
 	cred.CaPool = caPool
+
+	// 3a. Raw sdkzt.NewContext WITHOUT pre-calling fabric.EnforcePQTLS against Hybrid-PQ
+	//     controller (:1280 EnforceHybridPQInterop). Verifies sdk-golang@v1.6.6 (7a34be1)
+	//     does not send classical curves in NewTlsAwareHttpTransport before fabric wraps CtrlClt.
+	rawHybridZtx, err := sdkzt.NewContext(&sdkzt.Config{
+		ZtAPI:       ctrlSrv.URL + "/edge/client/v1",
+		Credentials: cred,
+	})
+	if err != nil {
+		t.Fatalf("rawHybrid sdkzt.NewContext: %v", err)
+	}
+	rawHybridCtrl := rawHybridZtx.(*sdkzt.ContextImpl).CtrlClt
+	rawHybridCtrl.SetUseOidc(rawHybridCtrl.API.ControllerSupportsOidc())
+	if err := rawHybridZtx.Authenticate(); err != nil {
+		rawHybridZtx.Close()
+		t.Fatalf("rawHybrid ztx.Authenticate (without fabric.EnforcePQTLS) failed: %v", err)
+	}
+	rawHybridZtx.Close()
+
+	// 3b. Raw sdkzt.NewContext WITHOUT pre-calling fabric.EnforcePQTLS against Pure-PQ
+	//     controller (EnforceStrictPQ: MLKEM1024 only). Must negotiate MLKEM1024 on every request.
+	rawStrictZtx, err := sdkzt.NewContext(&sdkzt.Config{
+		ZtAPI:       strictSrv.URL + "/edge/client/v1",
+		Credentials: cred,
+	})
+	if err != nil {
+		t.Fatalf("rawStrict sdkzt.NewContext: %v", err)
+	}
+	rawStrictCtrl := rawStrictZtx.(*sdkzt.ContextImpl).CtrlClt
+	rawStrictCtrl.SetUseOidc(rawStrictCtrl.API.ControllerSupportsOidc())
+	if err := rawStrictZtx.Authenticate(); err != nil {
+		rawStrictZtx.Close()
+		t.Fatalf("rawStrict ztx.Authenticate (without fabric.EnforcePQTLS) failed: %v", err)
+	}
+	rawStrictZtx.Close()
+
+	// 3c. sdkzt.NewContext + fabric.EnforcePQTLS against Hybrid-PQ controller.
 	ztx, err := sdkzt.NewContext(&sdkzt.Config{
 		ZtAPI:       ctrlSrv.URL + "/edge/client/v1",
 		Credentials: cred,
@@ -308,11 +367,11 @@ func TestEmbeddedZTRouterAndSDKClientPurePQTLSHandshake(t *testing.T) {
 	}
 
 	ctrlMu.Lock()
-	after3aCtrl := len(ctrlCurves)
-	after3aAuth := len(authCurves)
+	after3cCtrl := len(*ctrlCurves)
+	after3cAuth := len(*authCurves)
 	ctrlMu.Unlock()
 
-	// 3b. Pre-configured Pure-PQ Components (fabric.NewPurePQTLSConfig) negotiates Pure MLKEM1024
+	// 3d. Pre-configured Pure-PQ Components (fabric.NewPurePQTLSConfig) negotiates Pure MLKEM1024
 	//     on every controller request (version, authenticate).
 	pqComp := apis.NewComponentsWithConfig(nil)
 	pqComp.TlsAwareTransport.SetTlsClientConfig(fabric.NewPurePQTLSConfig(caPool))
@@ -327,12 +386,50 @@ func TestEmbeddedZTRouterAndSDKClientPurePQTLSHandshake(t *testing.T) {
 	}
 
 	ctrlMu.Lock()
-	gotCtrl := append([]tls.CurveID(nil), ctrlCurves...)
-	gotAuth := append([]tls.CurveID(nil), authCurves...)
+	after3dCtrl := len(*ctrlCurves)
 	ctrlMu.Unlock()
 
-	if after3aCtrl < 3 || len(gotCtrl) <= after3aCtrl || len(gotAuth) <= after3aAuth {
-		t.Fatalf("expected controller TLS handshakes across all phases, got ctrl=%v (after3a=%d) auth=%v (after3a=%d)", gotCtrl, after3aCtrl, gotAuth, after3aAuth)
+	// 3e. fabric.Open + fabric.DialContext against both EnforceHybridPQInterop and EnforceStrictPQ,
+	//     plus fabric.HTTPTransport(nil) PQ-TLS verification.
+	tokenSrc := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "edge-pq-test-jwt"})
+	fabHybridZtx, err := fabric.Open(ctrlSrv.URL, tokenSrc, caPool)
+	if err != nil {
+		t.Fatalf("fabric.Open(HybridPQ): %v", err)
+	}
+	if err := fabHybridZtx.Authenticate(); err != nil {
+		fabHybridZtx.Close()
+		t.Fatalf("fabric.Open(HybridPQ).Authenticate: %v", err)
+	}
+	fabHybridZtx.Close()
+
+	restoreOpener := fabric.SetOpenerForTest(func() (sdkzt.Context, error) {
+		return fabric.Open(strictSrv.URL, tokenSrc, caPool)
+	})
+	t.Cleanup(restoreOpener)
+
+	dialCtx, dialCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer dialCancel()
+	dialConn, dialErr := fabric.DialContext(dialCtx, "missing-svc.zt")
+	if dialConn != nil {
+		_ = dialConn.Close()
+		t.Fatal("expected DialContext(missing-svc.zt) to fail cleanly when controller returns empty services")
+	}
+	if dialErr == nil || strings.Contains(strings.ToLower(dialErr.Error()), "tls:") {
+		t.Fatalf("fabric.DialContext failed with TLS error or nil err: %v", dialErr)
+	}
+
+	fabTr := fabric.HTTPTransport(nil)
+	if fabTr.TLSClientConfig == nil || fabTr.TLSClientConfig.MinVersion != tls.VersionTLS13 {
+		t.Fatalf("fabric.HTTPTransport TLSClientConfig did not enforce TLS 1.3: %+v", fabTr.TLSClientConfig)
+	}
+
+	ctrlMu.Lock()
+	gotCtrl := append([]tls.CurveID(nil), (*ctrlCurves)...)
+	gotAuth := append([]tls.CurveID(nil), (*authCurves)...)
+	ctrlMu.Unlock()
+
+	if after3cCtrl < 3 || after3dCtrl <= after3cCtrl || len(gotCtrl) <= after3dCtrl || len(gotAuth) <= after3cAuth {
+		t.Fatalf("expected controller TLS handshakes across all phases, got ctrl=%v (after3c=%d after3d=%d) auth=%v (after3c=%d)", gotCtrl, after3cCtrl, after3dCtrl, gotAuth, after3cAuth)
 	}
 	for _, cid := range gotCtrl {
 		if cid != tls.MLKEM1024 && cid != tls.X25519MLKEM768 {
@@ -342,9 +439,22 @@ func TestEmbeddedZTRouterAndSDKClientPurePQTLSHandshake(t *testing.T) {
 	if gotAuth[0] != tls.MLKEM1024 {
 		t.Fatalf("est/cacerts (NewPurePQTLSConfig) CurveID = %v, want Pure MLKEM1024", gotAuth[0])
 	}
-	for i, cid := range gotCtrl[after3aCtrl:] {
+	for i, cid := range gotCtrl[after3cCtrl:after3dCtrl] {
 		if cid != tls.MLKEM1024 {
 			t.Fatalf("Pure-PQ client request[%d] CurveID = %v, want Pure MLKEM1024", i, cid)
+		}
+	}
+
+	strictMu.Lock()
+	gotStrict := append([]tls.CurveID(nil), (*strictCurves)...)
+	gotStrictAuth := append([]tls.CurveID(nil), (*strictAuthCurves)...)
+	strictMu.Unlock()
+	if len(gotStrict) < 4 || len(gotStrictAuth) < 3 {
+		t.Fatalf("expected strict controller handshakes (raw + fabric.Open), got strict=%v auth=%v", gotStrict, gotStrictAuth)
+	}
+	for i, cid := range gotStrict {
+		if cid != tls.MLKEM1024 {
+			t.Fatalf("strict controller request[%d] CurveID = %v, want Pure MLKEM1024", i, cid)
 		}
 	}
 
