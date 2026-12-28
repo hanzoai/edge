@@ -14,7 +14,7 @@ require (
 	github.com/hanzozt/edge-api v0.27.7
 	github.com/hanzozt/identity v1.0.130
 	github.com/hanzozt/sdk-golang v1.6.6
-	github.com/hanzozt/transport/v2 v2.0.222
+	github.com/hanzozt/transport/v2 v2.0.223
 	github.com/hanzozt/zt/v2 v2.0.2-0.20261228212801-c7d4d221c831
 	github.com/michaelquigley/pfxlog v1.0.0
 	github.com/rs/zerolog v1.34.0

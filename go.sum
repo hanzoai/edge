@@ -777,6 +777,8 @@ github.com/hanzozt/storage v0.4.40 h1:6OVf1Aueo5QH0uAHTW4uFZB3teuvfudgKcijs+CVfo
 github.com/hanzozt/storage v0.4.40/go.mod h1:FNewMISHpFB6wh4c8+TWbxrD8yzzLetPxBOwnSmQ88g=
 github.com/hanzozt/transport/v2 v2.0.222 h1:2sKLNF1f0aTdzDaAHuOggGAMw5yjfzSqWNmU7zyabqA=
 github.com/hanzozt/transport/v2 v2.0.222/go.mod h1:lud32VknT/1JPg2+7GnOoDOJdWW1xThGKJyGZiOcSv0=
+github.com/hanzozt/transport/v2 v2.0.223 h1:pjbpHF6zpbkeogFSZyEyAxiBnDVnYr96VQNjPpMP8aY=
+github.com/hanzozt/transport/v2 v2.0.223/go.mod h1:lud32VknT/1JPg2+7GnOoDOJdWW1xThGKJyGZiOcSv0=
 github.com/hanzozt/x509-claims v1.0.5 h1:h3pDfAXrGodYxgWHwlb4ZeqFmBMsecDWWKGdwZrD9x8=
 github.com/hanzozt/x509-claims v1.0.5/go.mod h1:cGq0S4RGyNbLF2HZopE5gqlLT7m8MQdWcX9LSdaMwls=
 github.com/hanzozt/xweb/v3 v3.0.5 h1:9/cT+Wgd4l4zyK+CNJ1B8NcCtl3YUeb3q4rMfNXTVNc=

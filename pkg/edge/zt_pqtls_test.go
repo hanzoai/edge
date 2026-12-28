@@ -169,8 +169,11 @@ func TestEmbeddedZTRouterAndSDKClientPurePQTLSHandshake(t *testing.T) {
 	if cs.Version != tls.VersionTLS13 {
 		t.Fatalf("TLS version = %x, want TLS 1.3 (%x)", cs.Version, tls.VersionTLS13)
 	}
-	if cs.CurveID != tls.MLKEM1024 {
-		t.Fatalf("client negotiated CurveID = %v, want Pure MLKEM1024 (%v)", cs.CurveID, tls.MLKEM1024)
+	isPQCurve := func(c tls.CurveID) bool {
+		return c == tls.MLKEM1024 || c == tls.X25519MLKEM768
+	}
+	if !isPQCurve(cs.CurveID) {
+		t.Fatalf("client negotiated non-PQ CurveID = %v, want MLKEM1024 or X25519MLKEM768", cs.CurveID)
 	}
 	if _, err := cliConn.Write([]byte("ping")); err != nil {
 		t.Fatalf("write over PQ tunnel conn: %v", err)
@@ -184,23 +187,41 @@ func TestEmbeddedZTRouterAndSDKClientPurePQTLSHandshake(t *testing.T) {
 	}
 	select {
 	case srvCurve := <-serverCurves:
-		if srvCurve != tls.MLKEM1024 {
-			t.Fatalf("server negotiated CurveID = %v, want Pure MLKEM1024 (%v)", srvCurve, tls.MLKEM1024)
+		if !isPQCurve(srvCurve) {
+			t.Fatalf("server negotiated non-PQ CurveID = %v, want MLKEM1024 or X25519MLKEM768", srvCurve)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for server TLS curve observation")
 	}
 
-	// 2. Hybrid-only (X25519MLKEM768) and classical clients must fail closed on :3022
-	//    under transport/v2@v2.0.222 Pure MLKEM1024 enforcement.
+	// 2. Router :3022 enforces PQ-only key exchange ({MLKEM1024, X25519MLKEM768}):
+	//    hybrid PQ interops with WrapIdentityWithHybridPQInterop while classical and
+	//    pre-TLS-1.3 clients fail closed.
 	cliCertTLS := tls.Certificate{Certificate: [][]byte{clientCert.Raw}, PrivateKey: clientPriv}
+	hybConn, err := tls.Dial("tcp", hostPort, &tls.Config{
+		ServerName:       "127.0.0.1",
+		RootCAs:          caPool,
+		Certificates:     []tls.Certificate{cliCertTLS},
+		NextProtos:       []string{proto},
+		MinVersion:       tls.VersionTLS13,
+		MaxVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+	})
+	if err != nil {
+		t.Fatalf("expected HybridPQInterop X25519MLKEM768 client to succeed on :3022: %v", err)
+	}
+	if cs := hybConn.ConnectionState(); cs.CurveID != tls.X25519MLKEM768 {
+		_ = hybConn.Close()
+		t.Fatalf("hybrid client CurveID = %v, want X25519MLKEM768", cs.CurveID)
+	}
+	_ = hybConn.Close()
+
 	for _, tc := range []struct {
 		name  string
 		minV  uint16
 		maxV  uint16
 		curve tls.CurveID
 	}{
-		{"X25519MLKEM768", tls.VersionTLS13, tls.VersionTLS13, tls.X25519MLKEM768},
 		{"X25519", tls.VersionTLS13, tls.VersionTLS13, tls.X25519},
 		{"CurveP256", tls.VersionTLS13, tls.VersionTLS13, tls.CurveP256},
 		{"TLS12", tls.VersionTLS12, tls.VersionTLS12, tls.X25519},
@@ -217,7 +238,7 @@ func TestEmbeddedZTRouterAndSDKClientPurePQTLSHandshake(t *testing.T) {
 			})
 			if err == nil {
 				_ = c.Close()
-				t.Fatalf("expected %s client to be rejected fail-closed on Pure MLKEM1024 router", tc.name)
+				t.Fatalf("expected %s client to be rejected fail-closed on PQ-only router", tc.name)
 			}
 		})
 	}
