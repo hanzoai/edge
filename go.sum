@@ -785,6 +785,8 @@ github.com/hanzozt/zt/v2 v2.0.2-0.20261225033224-0439866eb056 h1:1+R5LnHVKkyecq1
 github.com/hanzozt/zt/v2 v2.0.2-0.20261225033224-0439866eb056/go.mod h1:mBE+MK3T1W52KrpXCPN2z7Cq3FfDEhGzMkhFEJgXGlY=
 github.com/hanzozt/zt/v2 v2.0.2-0.20261228033933-3dc11240b16d h1:clZi4H2q9gxPcfVjzY3ELAy1dyatqsgbHx3g5KlQ8zY=
 github.com/hanzozt/zt/v2 v2.0.2-0.20261228033933-3dc11240b16d/go.mod h1:mBE+MK3T1W52KrpXCPN2z7Cq3FfDEhGzMkhFEJgXGlY=
+github.com/hanzozt/zt/v2 v2.0.2-0.20261228042928-ac9d0f496620 h1:zxUeF86iTg9DXmsQucHKO3g2cnhx9AwrjOmKEeaL1bk=
+github.com/hanzozt/zt/v2 v2.0.2-0.20261228042928-ac9d0f496620/go.mod h1:mBE+MK3T1W52KrpXCPN2z7Cq3FfDEhGzMkhFEJgXGlY=
 github.com/hashicorp/consul/api v1.1.0/go.mod h1:VmuI/Lkw1nC05EYQWNKwWGbkg+FbDBtguAZLlVdkD9Q=
 github.com/hashicorp/consul/api v1.10.1/go.mod h1:XjsvQN+RJGWI2TWy1/kqaE16HrR2J/FWgkYjdZQsX9M=
 github.com/hashicorp/consul/sdk v0.1.1/go.mod h1:VKf9jXwCTEY1QZP2MOLRhb5i/I/ssyNV1vwHyQBF0x8=
@@ -2116,6 +2118,8 @@ hanzo.ai/fabric v0.1.3-0.20261223063440-9dd015d0af31 h1:FJGuHc2w/jEZm32c2PyiqR11
 hanzo.ai/fabric v0.1.3-0.20261223063440-9dd015d0af31/go.mod h1:ojYB3rJwJbYecjBa4UgjOihpup8nnGt5P5MbWo7pj7A=
 hanzo.ai/ha v1.3.2-0.20261227084348-d58af0d03da3 h1:2KWIlmnT1iu37wIW3dRPifJUS6tvGdcr+5gNnBrZF8o=
 hanzo.ai/ha v1.3.2-0.20261227084348-d58af0d03da3/go.mod h1:KBFeBsfvynxet+todztxzCAyYuh35e4vjzXJ9HCJO+A=
+hanzo.ai/ha v1.3.2-0.20261228043828-4f0ed565ea58 h1:NdHQzM1iKtifxYyLZR+jJl/oT1pBzNA6DI590wAwkmg=
+hanzo.ai/ha v1.3.2-0.20261228043828-4f0ed565ea58/go.mod h1:KBFeBsfvynxet+todztxzCAyYuh35e4vjzXJ9HCJO+A=
 hanzo.ai/ingress v1.10.36-0.20261227100111-d62f2a22b679 h1:XzoZBGLHLqq4rnwVcj7hoEeB16kTbKdG438koCh+t3I=
 hanzo.ai/ingress v1.10.36-0.20261227100111-d62f2a22b679/go.mod h1:/tFVmDQkr59XicsJPhmRNsp8XN7QnC6QzM8HBaMGgDE=
 hanzo.ai/kms/sdk/go v1.1.10 h1:XpqjFm3ouSleuNmkHxO0Nvhwts40LCcLjnwg9D4MFIY=
