@@ -10,7 +10,7 @@ require (
 	github.com/hanzoai/egress v0.2.7
 	github.com/hanzoai/ingress-parser v0.2.3
 	github.com/hanzoai/jwt v1.0.1
-	github.com/hanzozt/transport/v2 v2.0.222
+	github.com/hanzozt/transport/v2 v2.0.221
 	github.com/hanzozt/zt/v2 v2.0.2-0.20261228042928-ac9d0f496620
 	github.com/michaelquigley/pfxlog v1.0.0
 	github.com/rs/zerolog v1.34.0
