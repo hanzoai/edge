@@ -28,6 +28,10 @@ test:
       export GOWORK=off GOEXPERIMENT=jsonv2 CGO_ENABLED=0 \
         GOPROXY='https://proxy.golang.org|direct' GOSUMDB=sum.golang.org \
         GONOSUMDB='hanzo.ai/*,github.com/hanzoai/*,github.com/hanzozt/*,lux.network/*,github.com/zap-proto/*'
+      # Factory holds the pinned transport tag. Keep the existing go.sum checks.
+      export GIT_CONFIG_COUNT=1 \
+        GIT_CONFIG_KEY_0=url.https://factory.hanzo.ai/hanzozt/transport.git.insteadOf \
+        GIT_CONFIG_VALUE_0=https://github.com/hanzozt/transport
       go test -count=1 ./pkg/edge/...
   - name: test
     run: cargo test -p hanzo-edge-core -p hanzo-edge

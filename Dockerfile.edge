@@ -19,6 +19,9 @@ ENV GOENV=off \
     GOSUMDB=sum.golang.org \
     GONOPROXY=none \
     GONOSUMDB=hanzo.ai/*,github.com/hanzoai/*,github.com/hanzozt/*,github.com/luxfi/*,lux.network/*,github.com/zap-proto/* \
+    GIT_CONFIG_COUNT=1 \
+    GIT_CONFIG_KEY_0=url.https://factory.hanzo.ai/hanzozt/transport.git.insteadOf \
+    GIT_CONFIG_VALUE_0=https://github.com/hanzozt/transport \
     GIT_TERMINAL_PROMPT=0 \
     CGO_ENABLED=0
 COPY go.mod go.sum ./
@@ -26,7 +29,7 @@ COPY internal/ ./internal/
 RUN --mount=type=cache,id=edge-gomod,target=/go/pkg/mod go mod download
 COPY cmd/ ./cmd/
 COPY pkg/ ./pkg/
-RUN --mount=type=cache,target=/go/pkg/mod \
+RUN --mount=type=cache,id=edge-gomod,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     ING_MOD=$(go list -m -f '{{.Dir}}' hanzo.ai/ingress) && \
     cp -R "$ING_MOD" /tmp/ingress-mod && chmod -R u+w /tmp/ingress-mod && \
