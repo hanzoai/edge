@@ -33,6 +33,8 @@ test:
         GIT_CONFIG_KEY_0=url.https://factory.hanzo.ai/hanzozt/transport.git.insteadOf \
         GIT_CONFIG_VALUE_0=https://github.com/hanzozt/transport
       go test -count=1 ./pkg/edge/...
+  - name: rust-tools
+    run: rustup component add clippy rustfmt
   - name: test
     run: cargo test -p hanzo-edge-core -p hanzo-edge
   - name: lint
