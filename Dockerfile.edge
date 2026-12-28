@@ -9,13 +9,21 @@ RUN apk add --no-cache git ca-certificates
 
 ARG TARGETOS
 ARG TARGETARCH
-ARG VERSION=v1.1.0
+ARG VERSION=v1.1.16
+ARG REVISION=unknown
 
 WORKDIR /src
-ENV GOPRIVATE=hanzo.ai/*,github.com/hanzoai/*,github.com/hanzozt/*,github.com/luxfi/*,lux.network/*
+ENV GOENV=off \
+    GOWORK=off \
+    GOPROXY=https://proxy.golang.org|direct \
+    GOSUMDB=sum.golang.org \
+    GONOPROXY=none \
+    GONOSUMDB=hanzo.ai/*,github.com/hanzoai/*,github.com/hanzozt/*,github.com/luxfi/*,lux.network/*,github.com/zap-proto/* \
+    GIT_TERMINAL_PROMPT=0 \
+    CGO_ENABLED=0
 COPY go.mod go.sum ./
 COPY internal/ ./internal/
-RUN --mount=type=cache,target=/go/pkg/mod go mod download
+RUN --mount=type=cache,id=edge-gomod,target=/go/pkg/mod go mod download
 COPY cmd/ ./cmd/
 COPY pkg/ ./pkg/
 RUN --mount=type=cache,target=/go/pkg/mod \
@@ -30,9 +38,13 @@ RUN --mount=type=cache,target=/go/pkg/mod \
       -o /hanzo-edge ./cmd/edge
 
 FROM oci.hanzo.ai/hanzoai/os:static
+ARG VERSION=v1.1.16
+ARG REVISION=unknown
 LABEL org.opencontainers.image.source="https://git.hanzo.ai/hanzoai/edge"
 LABEL org.opencontainers.image.title="Hanzo Edge"
 LABEL org.opencontainers.image.description="Unified sovereign edge plane composing hanzoai/ingress, hanzoai/status, hanzoai/egress, hanzozt/zt, and hanzoai/fabric (*.zt)"
+LABEL org.opencontainers.image.version="${VERSION}"
+LABEL org.opencontainers.image.revision="${REVISION}"
 COPY --from=builder /hanzo-edge /usr/local/bin/hanzo-edge
 USER 1000:1000
 ENTRYPOINT ["/usr/local/bin/hanzo-edge"]

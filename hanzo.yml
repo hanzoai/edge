@@ -4,7 +4,31 @@
 # the workspace pins `onig` — cargo unifies features across a whole-workspace
 # build, so `--workspace` would resolve tokenizers to a combination neither
 # target asks for. These two crates are the host-buildable product.
+#
+# `images:` wires the unified Go edge compositor (`Dockerfile.edge`) into the
+# Factory CI/CD build door (`POST api.hanzo.ai/v1/build`) so every main push
+# builds both linux/amd64 and linux/arm64 natively and publishes immutable
+# digests to oci.hanzo.ai/hanzoai/edge.
+version: 1.1.16
+
+images:
+  - name: edge
+    context: .
+    dockerfile: Dockerfile.edge
+    repo: oci.hanzo.ai/hanzoai/edge
+    platforms: [linux/amd64, linux/arm64]
+    args:
+      VERSION: ${VERSION}
+      REVISION: ${SHA}
+
 test:
+  - name: go-test
+    run: |
+      set -euo pipefail
+      export GOWORK=off GOEXPERIMENT=jsonv2 CGO_ENABLED=0 \
+        GOPROXY='https://proxy.golang.org|direct' GOSUMDB=sum.golang.org \
+        GONOSUMDB='hanzo.ai/*,github.com/hanzoai/*,github.com/hanzozt/*,lux.network/*,github.com/zap-proto/*'
+      go test -count=1 ./pkg/edge/...
   - name: test
     run: cargo test -p hanzo-edge-core -p hanzo-edge
   - name: lint
