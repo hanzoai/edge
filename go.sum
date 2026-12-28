@@ -2134,6 +2134,8 @@ hanzo.ai/status v1.1.32-0.20261227214931-75e15e48b5cb h1:GKNp5TyHxtv6XFgrixfwZwm
 hanzo.ai/status v1.1.32-0.20261227214931-75e15e48b5cb/go.mod h1:FTV29FpWv3n215I5SgJqx7vOS4/GzPCpTzXhq9TC5/k=
 hanzo.ai/status v1.1.32-0.20261228034440-5efda4b1ba09 h1:s0bQsDlOhDV8LiQTuINAxZvLvqAk2agqAxYbBiJR9fk=
 hanzo.ai/status v1.1.32-0.20261228034440-5efda4b1ba09/go.mod h1:FTV29FpWv3n215I5SgJqx7vOS4/GzPCpTzXhq9TC5/k=
+hanzo.ai/status v1.1.32-0.20261228080800-411680c61843 h1:cYdVx6meR58pIe2y7+bIBS5d4kLa8Gk+u4fMrmGqdDk=
+hanzo.ai/status v1.1.32-0.20261228080800-411680c61843/go.mod h1:FTV29FpWv3n215I5SgJqx7vOS4/GzPCpTzXhq9TC5/k=
 hanzo.ai/ttl v0.1.0 h1:rNprwREM594azyXG5t+Bn31kOq0YoknRcrge4Jy9cns=
 hanzo.ai/ttl v0.1.0/go.mod h1:AnEwv6KeFI0XSzuqMLkOrl47t5tr5dYE033qMA86Ugk=
 honnef.co/go/tools v0.0.0-20190102054323-c2f93a96b099/go.mod h1:rf3lG4BRIbNafJWhAfAdb/ePZxsR/4RtNHQocxwk9r4=

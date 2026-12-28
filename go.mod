@@ -18,7 +18,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	hanzo.ai/fabric v0.1.3-0.20261223063440-9dd015d0af31
 	hanzo.ai/ingress v1.10.36-0.20261227100111-d62f2a22b679
-	hanzo.ai/status v1.1.32-0.20261228034440-5efda4b1ba09
+	hanzo.ai/status v1.1.32-0.20261228080800-411680c61843
 	lux.network/crypto v1.20.18
 )
 
