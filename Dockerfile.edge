@@ -3,7 +3,7 @@
 # Hanzo Edge — unified sovereign Go 1.27.1 edge compositor
 # Composes hanzoai/ingress + hanzoai/status + hanzoai/egress + hanzozt/zt + hanzoai/fabric (*.zt)
 # with zero Cloudflare dependencies, zero shell, and zero libc.
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS builder
 ENV GOTOOLCHAIN=auto
 RUN apk add --no-cache git ca-certificates
 
