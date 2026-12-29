@@ -3,8 +3,8 @@
 # Hanzo Edge — unified sovereign Go edge compositor
 # Composes hanzoai/ingress + hanzoai/status + hanzoai/egress + hanzozt/zt + hanzoai/fabric (*.zt)
 # with zero Cloudflare dependencies, zero shell, and zero libc.
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS builder
-ENV GOTOOLCHAIN=auto
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
+ENV GOTOOLCHAIN=local
 RUN apk add --no-cache git ca-certificates
 
 ARG TARGETOS
@@ -17,7 +17,7 @@ ENV GOENV=off \
     GOWORK=off \
     GOPROXY=https://proxy.golang.org|direct \
     GOSUMDB=sum.golang.org \
-    GONOPROXY=none \
+    GONOPROXY=hanzo.ai/ingress,hanzo.ai/status,github.com/hanzozt/sdk-golang,github.com/hanzozt/zt/v2,github.com/hanzozt/transport/v2 \
     GONOSUMDB=hanzo.ai/*,github.com/hanzoai/*,github.com/hanzozt/*,github.com/luxfi/*,lux.network/*,github.com/zap-proto/* \
     GIT_CONFIG_COUNT=3 \
     GIT_CONFIG_KEY_0=url.https://factory.hanzo.ai/hanzozt/transport.insteadOf \
@@ -35,15 +35,10 @@ COPY cmd/ ./cmd/
 COPY pkg/ ./pkg/
 RUN --mount=type=cache,id=edge-gomod,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    ING_MOD=$(go list -m -f '{{.Dir}}' hanzo.ai/ingress) && \
-    cp -R "$ING_MOD" /tmp/ingress-mod && chmod -R u+w /tmp/ingress-mod && \
-    mkdir -p /tmp/ingress-mod/webui/static && \
-    printf '<!doctype html><title>Hanzo Edge</title>\n' > /tmp/ingress-mod/webui/static/index.html && \
-    printf 'go %s\n\nuse (\n\t/src\n\t/tmp/ingress-mod\n)\n\nreplace hanzo.ai/ingress/dynamic/ext => /src/internal/ingressext\nreplace github.com/michaelquigley/pfxlog => github.com/michaelquigley/pfxlog v0.6.10\n' "$(awk '$1 == "go" {print $2; exit}' go.mod)" > /tmp/edge.work && \
-    GOWORK=/tmp/edge.work GOEXPERIMENT=jsonv2 CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
+    GOEXPERIMENT=jsonv2 CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=readonly \
       -ldflags="-w -s -X main.version=${VERSION} -X main.buildDate=$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
       -o /hanzo-edge ./cmd/edge && \
-    GOEXPERIMENT=jsonv2 CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
+    GOEXPERIMENT=jsonv2 CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=readonly \
       -ldflags="-w -s" -o /edge-prestop ./cmd/edge-prestop
 
 FROM oci.hanzo.ai/hanzoai/os:static

@@ -18,25 +18,26 @@ tokenization from `tokenizers`.
 
 ## Which "edge" this is
 
-The word is overloaded inside Hanzo. This repository is exactly one of the five
-and none of the others:
+This workspace also builds the Go ingress and Status service. Use the build
+instructions for the component you are changing.
 
 | | What it is | Where it lives |
 |---|---|---|
 | **Hanzo Edge** — this repo | On-device inference runtime. A binary and a library you run locally. | `hanzoai/edge` |
+| Edge service | Ingress, embedded Status, egress and ZT. | `cmd/edge`, `pkg/edge`, `Dockerfile.edge` |
 | the edge worker | A Cloudflare Worker that serves the model catalog. | `hanzoai/catalog` |
 | the cloud edge | CORS and rate limiting in front of the API. Not a product. | `cloud/apps/gateway` |
 | `/v1/edge/nodes` | Edge routers in the zero-trust fabric. A `zt` resource, live on the API. | `zt` |
 | edge audiences | A list of JWT audiences. A config value. | IAM |
 
-If you are reading a document that says "edge" and it is not about running a
-model on the device in front of you, it is not this.
+The Go service publishes to `oci.hanzo.ai/hanzoai/edge` through Factory. See
+[web draining and Status reloads](docs/edge-web-drain.md) before a rollout.
 
 Related and distinct: **Hanzo Engine** serves models from cloud GPUs, at
 full precision, for many concurrent users. Edge trades that away for privacy,
 offline operation and no network round-trip. Different jobs.
 
-## Build
+## Build the on-device runtime
 
 Edge is not on crates.io yet, and there is no published container image. Build
 it from source:

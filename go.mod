@@ -13,17 +13,17 @@ require (
 	github.com/hanzoai/jwt v1.0.1
 	github.com/hanzozt/edge-api v0.27.7
 	github.com/hanzozt/identity v1.0.130
-	github.com/hanzozt/sdk-golang v1.6.6
+	github.com/hanzozt/sdk-golang v1.6.7-0.20261229143855-eae31bc8f3a8
 	github.com/hanzozt/transport/v2 v2.0.223
-	github.com/hanzozt/zt/v2 v2.0.2-0.20261228212801-c7d4d221c831
+	github.com/hanzozt/zt/v2 v2.0.2-0.20261229144853-ee69bff4b7d5
 	github.com/michaelquigley/pfxlog v1.0.0
 	github.com/rs/zerolog v1.34.0
 	github.com/sirupsen/logrus v1.9.4
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/oauth2 v0.37.0
 	hanzo.ai/fabric v0.1.5
-	hanzo.ai/ingress v1.10.36-0.20261229080455-037e3e68945f
-	hanzo.ai/status v1.1.32-0.20261228080800-411680c61843
+	hanzo.ai/ingress v1.10.36-0.20261229145702-b892e684d74b
+	hanzo.ai/status v1.1.32-0.20261229154401-4156a4ec222f
 	lux.network/crypto v1.20.18
 )
 

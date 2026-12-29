@@ -13,10 +13,8 @@ import (
 	statuscfg "hanzo.ai/status/config"
 	statusweb "hanzo.ai/status/config/web"
 	"hanzo.ai/status/controller"
-	"hanzo.ai/status/metrics"
 	statusstorage "hanzo.ai/status/storage"
 	"hanzo.ai/status/storage/store"
-	"hanzo.ai/status/watchdog"
 )
 
 // RunStatus embeds hanzo.ai/status directly in-process with zero duplicated
@@ -46,7 +44,14 @@ func RunStatus(ctx context.Context, configPath, listenAddr string, logger *slog.
 		return err
 	}
 
-	startStatus(cfg)
+	server, err := controller.Start(cfg)
+	if err != nil {
+		store.Get().Close()
+		if cfg.Tunneling != nil {
+			_ = cfg.Tunneling.Close()
+		}
+		return fmt.Errorf("starting status server: %w", err)
+	}
 	logger.Info("status plane started", "listen", listenAddr, "endpoints", len(cfg.Endpoints), "storage", cfg.Storage.Type)
 
 	// Watch for ConfigMap atomic updates every 30s, reloading cleanly in place.
@@ -56,35 +61,32 @@ func RunStatus(ctx context.Context, configPath, listenAddr string, logger *slog.
 	for {
 		select {
 		case <-ctx.Done():
-			logger.Info("status plane shutting down")
-			stopStatus(cfg)
-			if err := store.Get().Save(); err != nil {
-				logger.Warn("status store save on shutdown", "error", err)
-			}
-			store.Get().Close()
-			return nil
+		case <-server.Done():
 		case <-reloadTicker.C:
 			if !cfg.HasLoadedConfigurationBeenModified() {
 				continue
 			}
-			logger.Info("status config modified; reloading", "path", configPath)
-			nextCfg, err := loadStatusConfig(configPath, host, port)
+			next, err := loadStatusConfig(configPath, host, port)
+			if err == nil {
+				err = server.Reload(next, reconcileStatusStore)
+			}
 			if err != nil {
-				logger.Error("status config reload failed; keeping active config", "error", err)
-				cfg.UpdateLastFileModTime()
+				if next != nil && next.Tunneling != nil {
+					_ = next.Tunneling.Close()
+				}
+				logger.Error("status reload failed, keeping active config", "error", err)
 				continue
 			}
-			stopStatus(cfg)
-			_ = store.Get().Save()
-			store.Get().Close()
-			if err := initStatusStore(nextCfg); err != nil {
-				logger.Error("status store re-init failed", "error", err)
-				return err
-			}
-			cfg = nextCfg
-			startStatus(cfg)
+			cfg = next
 			logger.Info("status plane reloaded", "endpoints", len(cfg.Endpoints))
+			continue
 		}
+		err = server.Close()
+		if err := store.Get().Save(); err != nil {
+			logger.Warn("status store save on shutdown", "error", err)
+		}
+		store.Get().Close()
+		return err
 	}
 }
 
@@ -124,6 +126,11 @@ func initStatusStore(cfg *statuscfg.Config) error {
 	if err := store.Initialize(cfg.Storage); err != nil {
 		return fmt.Errorf("initializing hanzo.ai/status store: %w", err)
 	}
+	reconcileStatusStore(cfg)
+	return nil
+}
+
+func reconcileStatusStore(cfg *statuscfg.Config) {
 	keys := make([]string, 0, len(cfg.Endpoints)+len(cfg.ExternalEndpoints))
 	for _, ep := range cfg.Endpoints {
 		keys = append(keys, ep.Key())
@@ -137,20 +144,4 @@ func initStatusStore(cfg *statuscfg.Config) error {
 		}
 	}
 	store.Get().DeleteAllEndpointStatusesNotInKeys(keys)
-	return nil
-}
-
-func startStatus(cfg *statuscfg.Config) {
-	go controller.Handle(cfg)
-	metrics.InitializePrometheusMetrics(cfg, nil)
-	watchdog.Monitor(cfg)
-}
-
-func stopStatus(cfg *statuscfg.Config) {
-	watchdog.Shutdown(cfg)
-	controller.Shutdown()
-	metrics.UnregisterPrometheusMetrics()
-	if cfg.Tunneling != nil {
-		_ = cfg.Tunneling.Close()
-	}
 }

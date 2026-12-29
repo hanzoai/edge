@@ -27,6 +27,7 @@ test:
       set -euo pipefail
       export GOWORK=off GOEXPERIMENT=jsonv2 CGO_ENABLED=0 \
         GOPROXY='https://proxy.golang.org|direct' GOSUMDB=sum.golang.org \
+        GONOPROXY='hanzo.ai/ingress,hanzo.ai/status,github.com/hanzozt/sdk-golang,github.com/hanzozt/zt/v2,github.com/hanzozt/transport/v2' \
         GONOSUMDB='hanzo.ai/*,github.com/hanzoai/*,github.com/hanzozt/*,lux.network/*,github.com/zap-proto/*'
       # Factory holds the pinned hanzozt revisions (transport, sdk-golang, zt). Keep the existing go.sum checks.
       export GIT_CONFIG_COUNT=3 \
@@ -37,12 +38,20 @@ test:
         GIT_CONFIG_KEY_2=url.https://factory.hanzo.ai/hanzozt/zt.insteadOf \
         GIT_CONFIG_VALUE_2=https://github.com/hanzozt/zt
       go mod download || (sleep 3 && go mod download)
-      go test -count=1 ./pkg/edge/... ./internal/drain ./cmd/edge-prestop
+      go test -mod=readonly -count=1 ./pkg/edge/... ./internal/drain ./cmd/edge-prestop
   - name: rust-tools
-    run: rustup component add clippy rustfmt
+    run: |
+      set -eu
+      # Factory's Nix distribution includes the tools alongside cargo.
+      # Provision missing components only for rustup-managed toolchains.
+      if ! cargo clippy --version >/dev/null || ! cargo fmt --version >/dev/null; then
+        rustup component add clippy rustfmt
+      fi
+      cargo clippy --version
+      cargo fmt --version
   - name: test
-    run: cargo test -p hanzo-edge-core -p hanzo-edge
+    run: cargo test --locked -p hanzo-edge-core -p hanzo-edge
   - name: lint
-    run: cargo clippy -p hanzo-edge-core -p hanzo-edge -- -D warnings
+    run: cargo clippy --locked -p hanzo-edge-core -p hanzo-edge -- -D warnings
   - name: fmt
     run: cargo fmt --all -- --check

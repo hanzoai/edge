@@ -68,3 +68,20 @@ to 45 seconds. Older clients and clients without another usable channel can
 continue using this router. Existing circuits stay open until normal shutdown.
 No terminator precedence, controller state or transit route is changed.
 Direct termination without preStop does not initiate this handoff.
+
+## Embedded Status
+
+Edge reads `EDGE_STATUS_CONFIG` every 30 seconds when the file has changed.
+Successful reloads keep the loopback listener and retain history for matching
+endpoint keys. Invalid updates leave the previous configuration serving. Fix
+the file before a restart because the next process needs a valid configuration.
+Edge pins the listener to `EDGE_STATUS_LISTEN` and ignores the YAML address
+and port. Stage a new instance for storage, listener, TLS mode or read buffer
+changes. The optional HTTPS listener requires TLS 1.3.
+
+Check `/`, `/health` and `/v1/status/endpoints/statuses` through the same
+route clients use. Confirm an existing endpoint retains its results and gains
+a new sample after the next interval. Keep the previous image and configuration
+available until the replacement passes these checks with connections already
+open. If any check fails, stop the rollout and keep traffic on the last
+verified instances.
