@@ -29,19 +29,11 @@ test:
       sh scripts/download-modules.sh
       export GOWORK=off GOPROXY=off GONOPROXY=none GOAUTH=off GOEXPERIMENT=jsonv2 CGO_ENABLED=0
       go test -mod=readonly -count=1 ./pkg/edge/... ./internal/drain ./cmd/edge-prestop
-  - name: rust-tools
+  - name: rust
     run: |
-      set -eu
-      # Factory's Nix distribution includes the tools alongside cargo.
-      # Provision missing components only for rustup-managed toolchains.
-      if ! cargo clippy --version >/dev/null || ! cargo fmt --version >/dev/null; then
-        rustup component add clippy rustfmt
-      fi
-      cargo clippy --version
-      cargo fmt --version
-  - name: test
-    run: cargo test --locked -p hanzo-edge-core -p hanzo-edge
-  - name: lint
-    run: cargo clippy --locked -p hanzo-edge-core -p hanzo-edge -- -D warnings
-  - name: fmt
-    run: cargo fmt --all -- --check
+      # Test, lint and format in the same verified job-local toolchain.
+      bash "${CI_HOME:?}/bin/rust-toolchain" 1.100.1 -- bash -euo pipefail -c '
+        cargo test --locked -p hanzo-edge-core -p hanzo-edge
+        cargo clippy --locked -p hanzo-edge-core -p hanzo-edge -- -D warnings
+        cargo fmt --all -- --check
+      '
