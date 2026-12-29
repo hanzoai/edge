@@ -25,19 +25,9 @@ test:
   - name: go-test
     run: |
       set -euo pipefail
-      export GOWORK=off GOEXPERIMENT=jsonv2 CGO_ENABLED=0 \
-        GOPROXY='https://proxy.golang.org|direct' GOSUMDB=sum.golang.org \
-        GONOPROXY='hanzo.ai/ingress,hanzo.ai/status,github.com/hanzozt/sdk-golang,github.com/hanzozt/zt/v2,github.com/hanzozt/transport/v2' \
-        GONOSUMDB='hanzo.ai/*,github.com/hanzoai/*,github.com/hanzozt/*,lux.network/*,github.com/zap-proto/*'
-      # Factory holds the pinned hanzozt revisions (transport, sdk-golang, zt). Keep the existing go.sum checks.
-      export GIT_CONFIG_COUNT=3 \
-        GIT_CONFIG_KEY_0=url.https://factory.hanzo.ai/hanzozt/transport.insteadOf \
-        GIT_CONFIG_VALUE_0=https://github.com/hanzozt/transport \
-        GIT_CONFIG_KEY_1=url.https://factory.hanzo.ai/hanzozt/sdk-golang.insteadOf \
-        GIT_CONFIG_VALUE_1=https://github.com/hanzozt/sdk-golang \
-        GIT_CONFIG_KEY_2=url.https://factory.hanzo.ai/hanzozt/zt.insteadOf \
-        GIT_CONFIG_VALUE_2=https://github.com/hanzozt/zt
-      go mod download || (sleep 3 && go mod download)
+      sh scripts/test-download-modules.sh
+      sh scripts/download-modules.sh
+      export GOWORK=off GOPROXY=off GONOPROXY=none GOAUTH=off GOEXPERIMENT=jsonv2 CGO_ENABLED=0
       go test -mod=readonly -count=1 ./pkg/edge/... ./internal/drain ./cmd/edge-prestop
   - name: rust-tools
     run: |

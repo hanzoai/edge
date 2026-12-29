@@ -13,24 +13,11 @@ ARG VERSION=v1.1.24
 ARG REVISION=unknown
 
 WORKDIR /src
-ENV GOENV=off \
-    GOWORK=off \
-    GOPROXY=https://proxy.golang.org|direct \
-    GOSUMDB=sum.golang.org \
-    GONOPROXY=hanzo.ai/ingress,hanzo.ai/status,github.com/hanzozt/sdk-golang,github.com/hanzozt/zt/v2,github.com/hanzozt/transport/v2 \
-    GONOSUMDB=hanzo.ai/*,github.com/hanzoai/*,github.com/hanzozt/*,github.com/luxfi/*,lux.network/*,github.com/zap-proto/* \
-    GIT_CONFIG_COUNT=3 \
-    GIT_CONFIG_KEY_0=url.https://factory.hanzo.ai/hanzozt/transport.insteadOf \
-    GIT_CONFIG_VALUE_0=https://github.com/hanzozt/transport \
-    GIT_CONFIG_KEY_1=url.https://factory.hanzo.ai/hanzozt/sdk-golang.insteadOf \
-    GIT_CONFIG_VALUE_1=https://github.com/hanzozt/sdk-golang \
-    GIT_CONFIG_KEY_2=url.https://factory.hanzo.ai/hanzozt/zt.insteadOf \
-    GIT_CONFIG_VALUE_2=https://github.com/hanzozt/zt \
-    GIT_TERMINAL_PROMPT=0 \
-    CGO_ENABLED=0
+ENV GOENV=off GOWORK=off GOPROXY=off GONOPROXY=none GOAUTH=off CGO_ENABLED=0
+COPY scripts/download-modules.sh scripts/
 COPY go.mod go.sum ./
 COPY internal/ ./internal/
-RUN --mount=type=cache,id=edge-gomod,target=/go/pkg/mod go mod download || (sleep 3 && go mod download)
+RUN --mount=type=cache,id=edge-gomod,target=/go/pkg/mod sh scripts/download-modules.sh
 COPY cmd/ ./cmd/
 COPY pkg/ ./pkg/
 RUN --mount=type=cache,id=edge-gomod,target=/go/pkg/mod \
