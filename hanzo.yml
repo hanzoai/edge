@@ -9,7 +9,7 @@
 # Factory CI/CD build door (`POST api.hanzo.ai/v1/build`) so every main push
 # builds both linux/amd64 and linux/arm64 natively and publishes immutable
 # digests to oci.hanzo.ai/hanzoai/edge.
-version: 1.1.16
+version: 1.1.24
 
 images:
   - name: edge
