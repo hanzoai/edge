@@ -1,17 +1,37 @@
 // Package drain retires the cleartext web entrypoint's HTTP/1 keep-alives
-// before process shutdown. It does not manage the shared ZT router.
+// before shutdown and can then signal the embedded router to advise SDK peers.
 package drain
 
 import (
 	"net/http"
+	"sync"
 	"sync/atomic"
 )
 
 // Web belongs to one web entrypoint. Ingress switches handlers on reload,
 // keeping the same underlying net/http server.
 type Web struct {
-	server   atomic.Pointer[http.Server]
-	draining atomic.Bool
+	beginOnce sync.Once
+	sdkDrain  chan struct{}
+	server    atomic.Pointer[http.Server]
+	draining  atomic.Bool
+}
+
+// NewWeb creates a single preStop lifetime shared by the configured planes.
+func NewWeb(withRouter bool) *Web {
+	w := new(Web)
+	if withRouter {
+		w.sdkDrain = make(chan struct{})
+	}
+	return w
+}
+
+// SDKDrain is nil if either plane or preStop is disabled. Only begin closes it.
+func (w *Web) SDKDrain() <-chan struct{} {
+	if w == nil {
+		return nil
+	}
+	return w.sdkDrain
 }
 
 func (w *Web) Wrap(next http.Handler) http.Handler {
@@ -30,10 +50,17 @@ func (w *Web) Wrap(next http.Handler) http.Handler {
 }
 
 func (w *Web) begin() {
-	w.draining.Store(true)
-	// A concurrent first request either publishes the server before this
-	// load or observes draining after publishing it.
-	if srv := w.server.Load(); srv != nil {
-		srv.SetKeepAlivesEnabled(false)
-	}
+	w.beginOnce.Do(func() {
+		w.draining.Store(true)
+		// A concurrent first request either publishes the server before this
+		// load or observes draining after publishing it.
+		if srv := w.server.Load(); srv != nil {
+			srv.SetKeepAlivesEnabled(false)
+		}
+		// Retire web keep-alives before notifying the router. The authenticated
+		// control handler acknowledges the hook only after both steps complete.
+		if w.sdkDrain != nil {
+			close(w.sdkDrain)
+		}
+	})
 }

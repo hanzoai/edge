@@ -52,6 +52,10 @@ func initZTRuntime() {
 // native hanzod Quasar HA active-standby controller via HA_ENDPOINTS), with
 // zero duplicated ZT code.
 func RunZT(ctx context.Context, logger *slog.Logger) error {
+	return runZT(ctx, logger, nil)
+}
+
+func runZT(ctx context.Context, logger *slog.Logger, sdkDrain <-chan struct{}) error {
 	initZTRuntime()
 	if logger == nil {
 		logger = slog.Default()
@@ -74,6 +78,7 @@ func RunZT(ctx context.Context, logger *slog.Logger) error {
 	cmd.SetContext(ctx)
 
 	opts := ztrun.Options{
+		SDKDrain:        sdkDrain,
 		LogFormatter:    "json",
 		CliAgentEnabled: envBool("EDGE_ZT_CLI_AGENT", true),
 	}

@@ -41,7 +41,7 @@ during endpoint propagation are still served. The listener and embedded
 router stay up until regular SIGTERM. A failed control exchange is bounded
 to two seconds and the hook still waits out the original 15-second window.
 The remaining termination budget must cover command startup and shutdown.
-HTTP/2, hijacked connections, TLS entrypoints and ZT routing remain unchanged.
+HTTP/2, hijacked connections and TLS entrypoints remain unchanged.
 Persistent requests longer than the termination budget can still be interrupted.
 This does not evict a jammed pod or recover a stalled request.
 
@@ -50,3 +50,21 @@ through the other replicas and check for preStop errors during the next
 controlled replacement. The operation is one-way for that process. Running
 `edge-prestop` by hand retires keep-alive until restart. When rolling back, restore
 the sleep hook and remove the opt-in variable together with the image rollback.
+
+## Embedded router
+
+In a unified Edge process with ingress and ZT enabled, the same
+`EDGE_WEB_DRAIN_ENABLED=true` switch also links the embedded router to the
+web hook. Build with the admission-aware SDK and ZT module first. Upgrade
+dialing clients before relying on the hint. No new control endpoint or
+credential is needed.
+
+After disabling web keep-alives, the authenticated hook closes the router
+signal once, before acknowledging preStop. Acknowledgement confirms the
+local signal only. The router makes a best-effort notification on capable
+authenticated channels during the existing propagation window. A receiving
+SDK prefers another open channel already authorized for that session for up
+to 45 seconds. Older clients and clients without another usable channel can
+continue using this router. Existing circuits stay open until normal shutdown.
+No terminator precedence, controller state or transit route is changed.
+Direct termination without preStop does not initiate this handoff.

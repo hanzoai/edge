@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"sync"
 
+	"hanzo.ai/edge/internal/drain"
+
 	// Ensure Pure-PQ hanzo.ai/fabric (*.zt) is compiled and initialized in the edge binary.
 	_ "hanzo.ai/fabric"
 )
@@ -23,6 +25,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	web := configuredWeb(cfg)
 	var wg sync.WaitGroup
 	errCh := make(chan error, 4)
 
@@ -39,7 +42,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 
 	if cfg.ZTEnabled {
 		launch("zt", func(c context.Context) error {
-			return RunZT(c, logger)
+			return runZT(c, logger, web.SDKDrain())
 		})
 	}
 	if cfg.StatusEnabled {
@@ -49,7 +52,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	}
 	if cfg.IngressEnabled {
 		launch("ingress", func(c context.Context) error {
-			return RunIngress(c, cfg.IngressArgs, logger)
+			return runIngress(c, cfg.IngressArgs, logger, web)
 		})
 	}
 	if cfg.EgressEnabled {
@@ -66,4 +69,11 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		}
 	}
 	return nil
+}
+
+func configuredWeb(cfg Config) *drain.Web {
+	if !cfg.IngressEnabled || !envBool("EDGE_WEB_DRAIN_ENABLED", false) {
+		return nil
+	}
+	return drain.NewWeb(cfg.ZTEnabled)
 }

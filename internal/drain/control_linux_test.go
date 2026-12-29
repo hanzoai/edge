@@ -160,8 +160,8 @@ func TestControlFailsClosed(t *testing.T) {
 	if trusted(nil) || trusted(&syscall.Ucred{Uid: uid, Pid: 0}) || trusted(&syscall.Ucred{Uid: uid + 1, Pid: 1}) {
 		t.Fatal("untrusted peer accepted")
 	}
-	var web Web
-	addr := startControl(t, &web)
+	web := NewWeb(true)
+	addr := startControl(t, web)
 	c, err := net.DialTimeout("unix", addr, time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -173,9 +173,60 @@ func TestControlFailsClosed(t *testing.T) {
 	if web.draining.Load() {
 		t.Fatal("malformed command drained")
 	}
+	select {
+	case <-web.SDKDrain():
+		t.Fatal("malformed command notified router")
+	default:
+	}
 	const hold = 20 * time.Millisecond
 	start := time.Now()
 	if err = preStop(addr+"-missing", hold); err == nil || time.Since(start) < hold {
 		t.Fatal("missing listener failed to preserve preStop delay")
+	}
+}
+
+func TestPreStopSignalsRouterOnce(t *testing.T) {
+	web := NewWeb(true)
+	addr := startControl(t, web)
+	sdk := web.SDKDrain()
+	srv := httptest.NewServer(web.Wrap(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, "intact")
+	})))
+	defer srv.Close()
+	idle, r := open(t, srv)
+	send(t, idle, "/")
+	readResponse(t, r, false)
+	select {
+	case <-sdk:
+		t.Fatal("normal traffic triggered a drain")
+	default:
+	}
+	if err := preStop(addr, 0); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-sdk:
+	default:
+		t.Fatal("acknowledged before the router signal")
+	}
+	if !web.draining.Load() {
+		t.Fatal("router signaled before web drain")
+	}
+	expectEOF(t, r)
+	// Concurrent repeated hooks and direct entry test ownership independently
+	// of the current serial Unix accept loop.
+	done := make(chan error, 16)
+	for range 8 {
+		go func() { done <- preStop(addr, 0) }()
+		go func() { web.begin(); done <- nil }()
+	}
+	for range 16 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if web.SDKDrain() != sdk {
+		t.Fatal("router signal changed during drain")
 	}
 }

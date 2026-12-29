@@ -48,6 +48,10 @@ import (
 // static/dynamic config, Pure-PQ TLS 1.3, hanzo.ai/fabric (*.zt) dialer,
 // QuasarHA, ZAP, staticFiles, and goVanity engines with zero duplicated proxy logic.
 func RunIngress(ctx context.Context, args []string, logger *slog.Logger) error {
+	return runIngress(ctx, args, logger, configuredWeb(Config{IngressEnabled: true}))
+}
+
+func runIngress(ctx context.Context, args []string, logger *slog.Logger, web *drain.Web) error {
 	tConfig := ingresscmd.NewIngressConfiguration()
 	loaders := []cli.ResourceLoader{
 		&tcli.DeprecationLoader{},
@@ -63,7 +67,7 @@ func RunIngress(ctx context.Context, args []string, logger *slog.Logger) error {
 		Configuration: tConfig,
 		Resources:     loaders,
 		Run: func(_ []string) error {
-			runErr = runIngressServer(ctx, &tConfig.Configuration, logger)
+			runErr = runIngressServer(ctx, &tConfig.Configuration, logger, web)
 			return runErr
 		},
 	}
@@ -79,7 +83,7 @@ func RunIngress(ctx context.Context, args []string, logger *slog.Logger) error {
 	return runErr
 }
 
-func runIngressServer(ctx context.Context, cfg *static.Configuration, logger *slog.Logger) error {
+func runIngressServer(ctx context.Context, cfg *static.Configuration, logger *slog.Logger, web *drain.Web) error {
 	setupIngressLogger(cfg)
 	http.DefaultTransport.(*http.Transport).Proxy = http.ProxyFromEnvironment
 
@@ -88,12 +92,10 @@ func runIngressServer(ctx context.Context, cfg *static.Configuration, logger *sl
 		return fmt.Errorf("validating ingress static config: %w", err)
 	}
 
-	var web *drain.Web
-	if envBool("EDGE_WEB_DRAIN_ENABLED", false) {
+	if web != nil {
 		if cfg.EntryPoints["web"] == nil {
 			return fmt.Errorf("EDGE_WEB_DRAIN_ENABLED requires the web entrypoint")
 		}
-		web = new(drain.Web)
 		control, err := web.Listen()
 		if err != nil {
 			return fmt.Errorf("starting web drain control: %w", err)
