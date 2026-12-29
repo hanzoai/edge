@@ -18,6 +18,7 @@ import (
 	"github.com/hanzoai/ingress-parser/cli"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"hanzo.ai/edge/internal/drain"
 	ingresscmd "hanzo.ai/ingress/cmd"
 	tcli "hanzo.ai/ingress/pkg/cli"
 	"hanzo.ai/ingress/pkg/config/dynamic"
@@ -87,7 +88,19 @@ func runIngressServer(ctx context.Context, cfg *static.Configuration, logger *sl
 		return fmt.Errorf("validating ingress static config: %w", err)
 	}
 
-	svr, err := buildIngressServer(ctx, cfg)
+	var web *drain.Web
+	if envBool("EDGE_WEB_DRAIN_ENABLED", false) {
+		if cfg.EntryPoints["web"] == nil {
+			return fmt.Errorf("EDGE_WEB_DRAIN_ENABLED requires the web entrypoint")
+		}
+		web = new(drain.Web)
+		control, err := web.Listen()
+		if err != nil {
+			return fmt.Errorf("starting web drain control: %w", err)
+		}
+		defer control.Close()
+	}
+	svr, err := buildIngressServer(ctx, cfg, web)
 	if err != nil {
 		return err
 	}
@@ -121,7 +134,7 @@ func setupIngressLogger(cfg *static.Configuration) {
 	zerolog.DefaultContextLogger = &log.Logger
 }
 
-func buildIngressServer(ctx context.Context, cfg *static.Configuration) (*server.Server, error) {
+func buildIngressServer(ctx context.Context, cfg *static.Configuration, web *drain.Web) (*server.Server, error) {
 	providerAggregator := aggregator.NewProviderAggregator(*cfg.Providers)
 	routinesPool := safe.NewPool(ctx)
 
@@ -220,6 +233,13 @@ func buildIngressServer(ctx context.Context, cfg *static.Configuration) (*server
 	watcher.AddListener(func(conf dynamic.Configuration) {
 		rtConf := runtime.NewConfig(conf)
 		routers, udpRouters := routerFactory.CreateRouters(rtConf)
+		if rt := routers["web"]; web != nil && rt != nil {
+			h := rt.GetHTTPHandler()
+			if h == nil {
+				h = http.NotFoundHandler()
+			}
+			rt.SetHTTPHandler(web.Wrap(h))
+		}
 		epsTCP.Switch(routers)
 		epsUDP.Switch(udpRouters)
 	})

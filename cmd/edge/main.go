@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"hanzo.ai/edge/internal/drain"
 	"hanzo.ai/edge/pkg/edge"
 )
 
@@ -20,6 +21,13 @@ var (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "prestop" {
+		if err := drain.PreStop(); err != nil {
+			fmt.Fprintln(os.Stderr, "edge web drain:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "--version") {
 		fmt.Printf("hanzo-edge %s (built %s)\n", version, buildDate)
 		return
