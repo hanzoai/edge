@@ -31,8 +31,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Publish to the Sites plane
-        uses: hanzoai/ci/.github/actions/site@v1
+        uses: hanzoai/ci/.github/actions/site@8be0b6031cc08d32d714f8704585b7e6e7df07c2
         with:
+          ref: 8be0b6031cc08d32d714f8704585b7e6e7df07c2
+          kms: https://api.hanzo.ai
           slug: edge-site
           dir: docs
         env:
