@@ -42,7 +42,9 @@ RUN --mount=type=cache,id=edge-gomod,target=/go/pkg/mod \
     printf 'go %s\n\nuse (\n\t/src\n\t/tmp/ingress-mod\n)\n\nreplace hanzo.ai/ingress/dynamic/ext => /src/internal/ingressext\nreplace github.com/michaelquigley/pfxlog => github.com/michaelquigley/pfxlog v0.6.10\n' "$(awk '$1 == "go" {print $2; exit}' go.mod)" > /tmp/edge.work && \
     GOWORK=/tmp/edge.work GOEXPERIMENT=jsonv2 CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
       -ldflags="-w -s -X main.version=${VERSION} -X main.buildDate=$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
-      -o /hanzo-edge ./cmd/edge
+      -o /hanzo-edge ./cmd/edge && \
+    GOEXPERIMENT=jsonv2 CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
+      -ldflags="-w -s" -o /edge-prestop ./cmd/edge-prestop
 
 FROM oci.hanzo.ai/hanzoai/os:static
 ARG VERSION=v1.1.24
@@ -53,5 +55,6 @@ LABEL org.opencontainers.image.description="Unified sovereign edge plane composi
 LABEL org.opencontainers.image.version="${VERSION}"
 LABEL org.opencontainers.image.revision="${REVISION}"
 COPY --from=builder /hanzo-edge /usr/local/bin/hanzo-edge
+COPY --from=builder /edge-prestop /usr/local/bin/edge-prestop
 USER 1000:1000
 ENTRYPOINT ["/usr/local/bin/hanzo-edge"]

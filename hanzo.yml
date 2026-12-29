@@ -37,7 +37,7 @@ test:
         GIT_CONFIG_KEY_2=url.https://factory.hanzo.ai/hanzozt/zt.insteadOf \
         GIT_CONFIG_VALUE_2=https://github.com/hanzozt/zt
       go mod download || (sleep 3 && go mod download)
-      go test -count=1 ./pkg/edge/... ./internal/drain
+      go test -count=1 ./pkg/edge/... ./internal/drain ./cmd/edge-prestop
   - name: rust-tools
     run: rustup component add clippy rustfmt
   - name: test

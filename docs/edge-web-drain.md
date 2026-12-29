@@ -8,7 +8,7 @@ bound to that pod can still deliver requests during a plain sleep hook.
 ## Deployment
 
 First build and verify a pinned image containing both the listener and the
-`prestop` subcommand. Add the environment variable and replace the existing
+`edge-prestop` executable. Add the environment variable and replace the existing
 15-second sleep in the same DaemonSet revision. Preserve the other environment
 entries, probes, container settings, and disruption budget. The following is
 a fragment of the pod spec.
@@ -26,7 +26,7 @@ containers:
     lifecycle:
       preStop:
         exec:
-          command: ["/usr/local/bin/hanzo-edge", "prestop"]
+          command: ["/usr/local/bin/edge-prestop"]
 ```
 
 The listener is off by default. It requires a `web` entrypoint and one Edge
@@ -48,5 +48,5 @@ This does not evict a jammed pod or recover a stalled request.
 Canary one replica while the other two are healthy. Confirm requests continue
 through the other replicas and check for preStop errors during the next
 controlled replacement. The operation is one-way for that process. Running
-`prestop` by hand retires keep-alive until restart. When rolling back, restore
+`edge-prestop` by hand retires keep-alive until restart. When rolling back, restore
 the sleep hook and remove the opt-in variable together with the image rollback.
