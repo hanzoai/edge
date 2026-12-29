@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# Hanzo Edge — unified sovereign Go 1.27.1 edge compositor
+# Hanzo Edge — unified sovereign Go edge compositor
 # Composes hanzoai/ingress + hanzoai/status + hanzoai/egress + hanzozt/zt + hanzoai/fabric (*.zt)
 # with zero Cloudflare dependencies, zero shell, and zero libc.
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS builder
@@ -39,7 +39,7 @@ RUN --mount=type=cache,id=edge-gomod,target=/go/pkg/mod \
     cp -R "$ING_MOD" /tmp/ingress-mod && chmod -R u+w /tmp/ingress-mod && \
     mkdir -p /tmp/ingress-mod/webui/static && \
     printf '<!doctype html><title>Hanzo Edge</title>\n' > /tmp/ingress-mod/webui/static/index.html && \
-    printf 'go 1.27.1\n\nuse (\n\t/src\n\t/tmp/ingress-mod\n)\n\nreplace hanzo.ai/ingress/dynamic/ext => /src/internal/ingressext\nreplace github.com/michaelquigley/pfxlog => github.com/michaelquigley/pfxlog v0.6.10\n' > /tmp/edge.work && \
+    printf 'go %s\n\nuse (\n\t/src\n\t/tmp/ingress-mod\n)\n\nreplace hanzo.ai/ingress/dynamic/ext => /src/internal/ingressext\nreplace github.com/michaelquigley/pfxlog => github.com/michaelquigley/pfxlog v0.6.10\n' "$(awk '$1 == "go" {print $2; exit}' go.mod)" > /tmp/edge.work && \
     GOWORK=/tmp/edge.work GOEXPERIMENT=jsonv2 CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
       -ldflags="-w -s -X main.version=${VERSION} -X main.buildDate=$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
       -o /hanzo-edge ./cmd/edge
