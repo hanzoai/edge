@@ -15,7 +15,7 @@ require (
 	github.com/hanzozt/identity v1.0.130
 	github.com/hanzozt/sdk-golang v1.6.7-0.20261229143855-eae31bc8f3a8
 	github.com/hanzozt/transport/v2 v2.0.223
-	github.com/hanzozt/zt/v2 v2.0.2-0.20261229144853-ee69bff4b7d5
+	github.com/hanzozt/zt/v2 v2.0.2-0.20261230224101-12999f12536c
 	github.com/michaelquigley/pfxlog v1.0.0
 	github.com/rs/zerolog v1.34.0
 	github.com/sirupsen/logrus v1.9.4
@@ -91,7 +91,6 @@ require (
 	github.com/biogo/store v0.0.0-20200525035639-8c94ae1e7c9c // indirect
 	github.com/blang/semver v3.5.1+incompatible // indirect
 	github.com/bmatcuk/doublestar/v4 v4.10.0 // indirect
-	github.com/boltdb/bolt v1.3.1 // indirect
 	github.com/boombuler/barcode v1.0.1 // indirect
 	github.com/btcsuite/btcd/btcutil v1.1.6 // indirect
 	github.com/cenkalti/backoff v2.2.1+incompatible // indirect
@@ -185,6 +184,7 @@ require (
 	github.com/golang-jwt/jwt/v4 v4.5.2 // indirect
 	github.com/golang/freetype v0.0.0-20170609003504-e2365dfdc4a0 // indirect
 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 // indirect
+	github.com/google/btree v1.1.3 // indirect
 	github.com/google/flatbuffers v25.12.19+incompatible // indirect
 	github.com/google/gnostic-models v0.7.1 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
@@ -219,7 +219,7 @@ require (
 	github.com/hanzozt/jwks v1.0.8 // indirect
 	github.com/hanzozt/metrics v1.4.6 // indirect
 	github.com/hanzozt/secretstream v0.1.51 // indirect
-	github.com/hanzozt/storage v0.4.40 // indirect
+	github.com/hanzozt/storage v0.5.2 // indirect
 	github.com/hanzozt/x509-claims v1.0.5 // indirect
 	github.com/hanzozt/xweb/v3 v3.0.5 // indirect
 	github.com/hashicorp/errwrap v1.1.0 // indirect
@@ -234,7 +234,6 @@ require (
 	github.com/hashicorp/golang-lru v1.0.2 // indirect
 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
 	github.com/hashicorp/raft v1.7.3 // indirect
-	github.com/hashicorp/raft-boltdb/v2 v2.3.1 // indirect
 	github.com/holiman/uint256 v1.3.2 // indirect
 	github.com/http-wasm/http-wasm-host-go v0.7.0 // indirect
 	github.com/huandu/xstrings v1.5.0 // indirect
@@ -402,7 +401,6 @@ require (
 	github.com/zitadel/logging v0.7.0 // indirect
 	github.com/zitadel/oidc/v3 v3.45.4 // indirect
 	github.com/zitadel/schema v1.3.2 // indirect
-	go.etcd.io/bbolt v1.4.3 // indirect
 	go.mozilla.org/pkcs7 v0.9.0 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/contrib/bridges/otellogrus v0.13.0 // indirect
@@ -503,7 +501,7 @@ require (
 	lux.network/tls v1.1.3 // indirect
 	lux.network/trace v1.4.1 // indirect
 	lux.network/zap v1.2.15-0.20261227074439-9babd1952550 // indirect
-	lux.network/zapdb v1.10.10-0.20261227105029-ff2dd90b4b08 // indirect
+	lux.network/zapdb v1.10.10 // indirect
 	modernc.org/libc v1.72.3 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
