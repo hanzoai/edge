@@ -33,29 +33,43 @@ type Config struct {
 	StrictZT bool
 
 	// RequirePQ enforces fail-closed zero-plaintext-HTTP validation on dynamic
-	// backend URLs and propagates INGRESS_REQUIRE_PQ=true to the embedded
-	// ingress plane (EDGE_REQUIRE_PQ / HANZO_ZAP_REQUIRE_PQ / INGRESS_REQUIRE_PQ).
+	// backend URLs and propagates INGRESS_REQUIRE_PQ to the embedded ingress
+	// plane. Defaults to true (Strict Pure-PQ); disabling requires explicit
+	// opt-in via EDGE_ALLOW_PLAINTEXT_HTTP=true, INGRESS_ALLOW_PLAINTEXT_HTTP=true,
+	// EDGE_REQUIRE_PQ=false, HANZO_ZAP_REQUIRE_PQ=false, or INGRESS_REQUIRE_PQ=false.
 	RequirePQ bool
 
 	// DenyLoopbackHTTP forbids plaintext http:// even to loopback addresses when
 	// RequirePQ is enabled (EDGE_DENY_LOOPBACK_HTTP / INGRESS_DENY_LOOPBACK_HTTP).
 	DenyLoopbackHTTP bool
+
+	// AllowHybridCrypto opts in to hybrid PQ TLS 1.3 (X25519MLKEM768) in
+	// addition to pure MLKEM1024 (HANZO_ALLOW_HYBRID_CRYPTO=true).
+	// NIST P-256 remains strictly banned unconditionally.
+	AllowHybridCrypto bool
+
+	// AllowLegacyCrypto opts in to non-P256 classical TLS 1.3 curves (X25519,
+	// CurveP384) and non-P256 classical certificates (HANZO_ALLOW_LEGACY_CRYPTO=true).
+	// NIST P-256 remains strictly banned unconditionally.
+	AllowLegacyCrypto bool
 }
 
 // ConfigFromEnv builds an edge Config from environment variables and CLI args.
 func ConfigFromEnv(args []string) (Config, error) {
 	cfg := Config{
-		IngressEnabled:   envBool("EDGE_INGRESS_ENABLED", hasConfigFlag(args) || os.Getenv("EDGE_INGRESS_CONFIG") != ""),
-		IngressArgs:      args,
-		StatusEnabled:    envBool("EDGE_STATUS_ENABLED", firstNonEmpty(os.Getenv("EDGE_STATUS_CONFIG"), os.Getenv("GATUS_CONFIG_PATH")) != ""),
-		StatusConfigPath: firstNonEmpty(os.Getenv("EDGE_STATUS_CONFIG"), os.Getenv("GATUS_CONFIG_PATH")),
-		StatusListenAddr: firstNonEmpty(os.Getenv("EDGE_STATUS_LISTEN"), "127.0.0.1:8096"),
-		EgressEnabled:    envBool("EDGE_EGRESS_ENABLED", false),
-		ZTEnabled:        envBool("EDGE_ZT_ENABLED", false),
-		ZTHome:           strings.TrimSpace(os.Getenv("ZT_HOME")),
-		StrictZT:         envBool("EDGE_STRICT_ZT", true),
-		RequirePQ:        requirePQFromEnv(),
-		DenyLoopbackHTTP: denyLoopbackHTTPFromEnv(),
+		IngressEnabled:    envBool("EDGE_INGRESS_ENABLED", hasConfigFlag(args) || os.Getenv("EDGE_INGRESS_CONFIG") != ""),
+		IngressArgs:       args,
+		StatusEnabled:     envBool("EDGE_STATUS_ENABLED", firstNonEmpty(os.Getenv("EDGE_STATUS_CONFIG"), os.Getenv("GATUS_CONFIG_PATH")) != ""),
+		StatusConfigPath:  firstNonEmpty(os.Getenv("EDGE_STATUS_CONFIG"), os.Getenv("GATUS_CONFIG_PATH")),
+		StatusListenAddr:  firstNonEmpty(os.Getenv("EDGE_STATUS_LISTEN"), "127.0.0.1:8096"),
+		EgressEnabled:     envBool("EDGE_EGRESS_ENABLED", false),
+		ZTEnabled:         envBool("EDGE_ZT_ENABLED", false),
+		ZTHome:            strings.TrimSpace(os.Getenv("ZT_HOME")),
+		StrictZT:          envBool("EDGE_STRICT_ZT", true),
+		RequirePQ:         requirePQFromEnv(),
+		DenyLoopbackHTTP:  denyLoopbackHTTPFromEnv(),
+		AllowHybridCrypto: allowHybridCryptoFromEnv(),
+		AllowLegacyCrypto: allowLegacyCryptoFromEnv(),
 	}
 	if !hasConfigFlag(cfg.IngressArgs) && os.Getenv("EDGE_INGRESS_CONFIG") != "" {
 		cfg.IngressArgs = append([]string{"--configFile=" + os.Getenv("EDGE_INGRESS_CONFIG")}, cfg.IngressArgs...)
@@ -88,21 +102,43 @@ func (c Config) Validate() error {
 }
 
 func envBool(key string, fallback bool) bool {
+	if val, ok := envBoolState(key); ok {
+		return val
+	}
+	return fallback
+}
+
+func envBoolState(key string) (val bool, set bool) {
 	v := strings.TrimSpace(strings.ToLower(os.Getenv(key)))
 	switch v {
 	case "1", "true", "yes", "on":
-		return true
+		return true, true
 	case "0", "false", "no", "off":
-		return false
+		return false, true
 	default:
-		return fallback
+		return false, false
 	}
 }
 
 func requirePQFromEnv() bool {
-	return envBool("EDGE_REQUIRE_PQ", false) ||
-		envBool("HANZO_ZAP_REQUIRE_PQ", false) ||
-		envBool("INGRESS_REQUIRE_PQ", false)
+	if envBool("EDGE_ALLOW_PLAINTEXT_HTTP", false) ||
+		envBool("INGRESS_ALLOW_PLAINTEXT_HTTP", false) {
+		return false
+	}
+	for _, key := range []string{"EDGE_REQUIRE_PQ", "HANZO_ZAP_REQUIRE_PQ", "INGRESS_REQUIRE_PQ"} {
+		if val, ok := envBoolState(key); ok {
+			return val
+		}
+	}
+	return true
+}
+
+func allowHybridCryptoFromEnv() bool {
+	return envBool("HANZO_ALLOW_HYBRID_CRYPTO", false)
+}
+
+func allowLegacyCryptoFromEnv() bool {
+	return envBool("HANZO_ALLOW_LEGACY_CRYPTO", false)
 }
 
 func denyLoopbackHTTPFromEnv() bool {

@@ -1,12 +1,29 @@
 package edge
 
 import (
+	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
 	"strings"
 )
+
+// ErrP256Forbidden is returned unconditionally whenever NIST P-256
+// (secp256r1 / tls.CurveP256 / tls.SecP256r1MLKEM768 / elliptic.P256()) is
+// configured, offered, or negotiated — even if HANZO_ALLOW_HYBRID_CRYPTO=true
+// or HANZO_ALLOW_LEGACY_CRYPTO=true is set.
+var ErrP256Forbidden = errors.New("edge: NIST P-256 (secp256r1) is strictly banned unconditionally")
+
+// ErrPurePQRequired is returned when Strict Pure-PQ (the default) rejects a
+// hybrid or classical TLS curve or non-ML-DSA certificate without explicit
+// HANZO_ALLOW_HYBRID_CRYPTO / HANZO_ALLOW_LEGACY_CRYPTO opt-in.
+var ErrPurePQRequired = errors.New("edge: strict pure post-quantum TLS 1.3 (MLKEM1024 + ML-DSA) required")
 
 // ValidateLoopbackAddr verifies that host:port binds strictly to loopback
 // (127.0.0.1, ::1, or localhost) with a valid port.
@@ -127,20 +144,236 @@ func ValidatePQBackendURL(rawURL string, denyLoopbackHTTP bool) error {
 }
 
 // BackendPolicy controls fail-closed runtime validation of dynamic ingress
-// backend routes in hanzo-edge.
+// backend routes and TLS policy in hanzo-edge.
 type BackendPolicy struct {
-	StrictZT         bool
-	RequirePQ        bool
-	DenyLoopbackHTTP bool
+	StrictZT          bool
+	RequirePQ         bool
+	DenyLoopbackHTTP  bool
+	AllowHybridCrypto bool
+	AllowLegacyCrypto bool
 }
 
 // BackendPolicyFromConfig extracts the ingress backend enforcement policy from cfg.
 func BackendPolicyFromConfig(cfg Config) BackendPolicy {
 	return BackendPolicy{
-		StrictZT:         cfg.StrictZT,
-		RequirePQ:        cfg.RequirePQ,
-		DenyLoopbackHTTP: cfg.DenyLoopbackHTTP,
+		StrictZT:          cfg.StrictZT,
+		RequirePQ:         cfg.RequirePQ,
+		DenyLoopbackHTTP:  cfg.DenyLoopbackHTTP,
+		AllowHybridCrypto: cfg.AllowHybridCrypto,
+		AllowLegacyCrypto: cfg.AllowLegacyCrypto,
 	}
+}
+
+// IsBannedP256Curve reports whether c is NIST P-256 (secp256r1) or a P-256
+// hybrid KEM. NIST P-256 is strictly banned unconditionally in all modes.
+func IsBannedP256Curve(c tls.CurveID) bool {
+	return c == tls.CurveP256 || c == tls.SecP256r1MLKEM768
+}
+
+// IsBannedP256CurveName reports whether a curve name alias designates NIST
+// P-256 (secp256r1) or a P-256 hybrid KEM.
+func IsBannedP256CurveName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "curvep256", "p256", "p-256", "secp256r1", "prime256v1", "secp256r1mlkem768", "p256mlkem768":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsBannedP256PublicKey reports whether pub uses NIST P-256 (elliptic.P256() /
+// ecdh.P256()).
+func IsBannedP256PublicKey(pub any) bool {
+	switch k := pub.(type) {
+	case *ecdsa.PublicKey:
+		return k != nil && k.Curve == elliptic.P256()
+	case *ecdh.PublicKey:
+		return k != nil && k.Curve() == ecdh.P256()
+	default:
+		return false
+	}
+}
+
+func isMLDSACert(cert *x509.Certificate) bool {
+	if cert == nil || cert.PublicKeyAlgorithm != x509.MLDSA {
+		return false
+	}
+	switch cert.SignatureAlgorithm {
+	case x509.MLDSA44, x509.MLDSA65, x509.MLDSA87:
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidateTLSCurveName checks a configured curve name against the crypto policy.
+// NIST P-256 is unconditionally rejected with ErrP256Forbidden even when
+// allowHybrid or allowLegacy is true.
+func ValidateTLSCurveName(name string, allowHybrid, allowLegacy bool) error {
+	if IsBannedP256CurveName(name) {
+		return fmt.Errorf("%w: curve %q", ErrP256Forbidden, name)
+	}
+	norm := strings.ToLower(strings.TrimSpace(name))
+	switch norm {
+	case "mlkem1024":
+		return nil
+	case "x25519mlkem768":
+		if allowHybrid || allowLegacy {
+			return nil
+		}
+		return fmt.Errorf("%w: hybrid curve %q requires HANZO_ALLOW_HYBRID_CRYPTO=true", ErrPurePQRequired, name)
+	case "x25519", "curvep384", "secp384r1":
+		if allowLegacy {
+			return nil
+		}
+		return fmt.Errorf("%w: classical curve %q requires HANZO_ALLOW_LEGACY_CRYPTO=true", ErrPurePQRequired, name)
+	default:
+		return fmt.Errorf("%w: unsupported curve %q", ErrPurePQRequired, name)
+	}
+}
+
+// ValidateTLSCurves checks a slice of tls.CurveID values against the crypto
+// policy. NIST P-256 is unconditionally rejected with ErrP256Forbidden even
+// when allowHybrid or allowLegacy is true.
+func ValidateTLSCurves(curves []tls.CurveID, allowHybrid, allowLegacy bool) error {
+	for _, c := range curves {
+		if IsBannedP256Curve(c) {
+			return fmt.Errorf("%w: curve %v", ErrP256Forbidden, c)
+		}
+		switch c {
+		case tls.MLKEM1024:
+		case tls.X25519MLKEM768:
+			if !allowHybrid && !allowLegacy {
+				return fmt.Errorf("%w: hybrid curve %v requires HANZO_ALLOW_HYBRID_CRYPTO=true", ErrPurePQRequired, c)
+			}
+		case tls.X25519, tls.CurveP384:
+			if !allowLegacy {
+				return fmt.Errorf("%w: classical curve %v requires HANZO_ALLOW_LEGACY_CRYPTO=true", ErrPurePQRequired, c)
+			}
+		default:
+			return fmt.Errorf("%w: unsupported curve %v", ErrPurePQRequired, c)
+		}
+	}
+	return nil
+}
+
+// ValidateCertificate enforces the edge certificate policy. NIST P-256
+// (elliptic.P256() / ecdh.P256()) is unconditionally rejected with
+// ErrP256Forbidden even when allowHybrid or allowLegacy is true. Under the
+// Strict Pure-PQ default (!allowHybrid && !allowLegacy), FIPS 204 ML-DSA is
+// required.
+func ValidateCertificate(cert *x509.Certificate, allowHybrid, allowLegacy bool) error {
+	if cert == nil {
+		return fmt.Errorf("%w: nil certificate", ErrPurePQRequired)
+	}
+	if IsBannedP256PublicKey(cert.PublicKey) {
+		return fmt.Errorf("%w: certificate %q uses NIST P-256 (elliptic.P256())", ErrP256Forbidden, cert.Subject.CommonName)
+	}
+	if !allowHybrid && !allowLegacy && !isMLDSACert(cert) {
+		return fmt.Errorf("%w: certificate %q uses %v/%v, want FIPS 204 ML-DSA",
+			ErrPurePQRequired, cert.Subject.CommonName, cert.PublicKeyAlgorithm, cert.SignatureAlgorithm)
+	}
+	return nil
+}
+
+// VerifyTLSState validates a negotiated tls.ConnectionState against the edge
+// crypto policy. NIST P-256 curves and certificates are strictly banned
+// unconditionally even when allowHybrid or allowLegacy is true.
+func VerifyTLSState(st *tls.ConnectionState, allowHybrid, allowLegacy bool) error {
+	if st == nil {
+		return fmt.Errorf("%w: missing TLS connection state", ErrPurePQRequired)
+	}
+	if IsBannedP256Curve(st.CurveID) {
+		return fmt.Errorf("%w: negotiated curve %v", ErrP256Forbidden, st.CurveID)
+	}
+	for _, cert := range st.PeerCertificates {
+		if err := ValidateCertificate(cert, allowHybrid, allowLegacy); err != nil {
+			return err
+		}
+	}
+	for _, chain := range st.VerifiedChains {
+		for _, cert := range chain {
+			if err := ValidateCertificate(cert, allowHybrid, allowLegacy); err != nil {
+				return err
+			}
+		}
+	}
+	for _, der := range st.LocalCertificate {
+		parsed, err := x509.ParseCertificate(der)
+		if err != nil {
+			return fmt.Errorf("%w: parse local certificate: %v", ErrPurePQRequired, err)
+		}
+		if err := ValidateCertificate(parsed, allowHybrid, allowLegacy); err != nil {
+			return err
+		}
+	}
+	if st.Version != tls.VersionTLS13 {
+		return fmt.Errorf("%w: negotiated TLS version 0x%04x, want TLS 1.3", ErrPurePQRequired, st.Version)
+	}
+	return ValidateTLSCurves([]tls.CurveID{st.CurveID}, allowHybrid, allowLegacy)
+}
+
+// CurvePreferencesForPolicy returns the permitted TLS 1.3 curve list for the
+// given opt-in flags. Default is Strict Pure-PQ ([tls.MLKEM1024]). NIST P-256
+// is NEVER included in any mode.
+func CurvePreferencesForPolicy(allowHybrid, allowLegacy bool) []tls.CurveID {
+	switch {
+	case allowLegacy:
+		return []tls.CurveID{tls.MLKEM1024, tls.X25519MLKEM768, tls.X25519, tls.CurveP384}
+	case allowHybrid:
+		return []tls.CurveID{tls.MLKEM1024, tls.X25519MLKEM768}
+	default:
+		return []tls.CurveID{tls.MLKEM1024}
+	}
+}
+
+// HardenTLSConfig returns a cloned *tls.Config enforcing TLS 1.3, the edge
+// curve policy (Strict Pure-PQ by default; hybrid/legacy require explicit
+// opt-in), and an unconditional NIST P-256 ban on both curves and certificates.
+func HardenTLSConfig(base *tls.Config, allowHybrid, allowLegacy bool) (*tls.Config, error) {
+	c := base.Clone()
+	if c == nil {
+		c = &tls.Config{}
+	}
+	if len(c.CurvePreferences) > 0 {
+		for _, cid := range c.CurvePreferences {
+			if IsBannedP256Curve(cid) {
+				return nil, fmt.Errorf("%w: CurvePreferences contains %v", ErrP256Forbidden, cid)
+			}
+		}
+	}
+	for ci, cert := range c.Certificates {
+		for i, der := range cert.Certificate {
+			parsed, err := x509.ParseCertificate(der)
+			if err != nil {
+				return nil, fmt.Errorf("%w: parse certificate[%d][%d]: %v", ErrPurePQRequired, ci, i, err)
+			}
+			if err := ValidateCertificate(parsed, allowHybrid, allowLegacy); err != nil {
+				return nil, err
+			}
+		}
+		if len(cert.Certificate) == 0 && cert.Leaf != nil {
+			if err := ValidateCertificate(cert.Leaf, allowHybrid, allowLegacy); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	c.MinVersion = tls.VersionTLS13
+	c.MaxVersion = tls.VersionTLS13
+	c.CurvePreferences = CurvePreferencesForPolicy(allowHybrid, allowLegacy)
+
+	prevVerify := c.VerifyConnection
+	c.VerifyConnection = func(cs tls.ConnectionState) error {
+		if err := VerifyTLSState(&cs, allowHybrid, allowLegacy); err != nil {
+			return err
+		}
+		if prevVerify != nil {
+			return prevVerify(cs)
+		}
+		return nil
+	}
+	return c, nil
 }
 
 // ValidateHTTPBackendURL applies enabled StrictZT and RequirePQ invariants to

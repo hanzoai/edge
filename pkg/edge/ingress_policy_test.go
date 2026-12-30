@@ -1,13 +1,26 @@
 package edge
 
 import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"errors"
 	"io"
 	"log/slog"
+	"math/big"
+	"net"
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"hanzo.ai/ingress/pkg/config/dynamic"
+	ingresstls "hanzo.ai/ingress/pkg/tls"
 )
 
 func TestValidatePQBackendURL(t *testing.T) {
@@ -63,12 +76,80 @@ func TestValidatePQBackendURL(t *testing.T) {
 }
 
 func TestConfigFromEnvRequirePQAndEnvPropagation(t *testing.T) {
+	t.Run("DefaultUnsetEnforcesStrictPurePQ", func(t *testing.T) {
+		t.Setenv("EDGE_INGRESS_ENABLED", "true")
+		t.Setenv("EDGE_REQUIRE_PQ", "")
+		t.Setenv("HANZO_ZAP_REQUIRE_PQ", "")
+		t.Setenv("INGRESS_REQUIRE_PQ", "")
+		t.Setenv("EDGE_ALLOW_PLAINTEXT_HTTP", "")
+		t.Setenv("INGRESS_ALLOW_PLAINTEXT_HTTP", "")
+		t.Setenv("EDGE_DENY_LOOPBACK_HTTP", "")
+		t.Setenv("INGRESS_DENY_LOOPBACK_HTTP", "")
+		t.Setenv("HANZO_ALLOW_HYBRID_CRYPTO", "")
+		t.Setenv("HANZO_ALLOW_LEGACY_CRYPTO", "")
+
+		cfg, err := ConfigFromEnv([]string{"--configFile=/etc/hanzo-ingress/ingress.yaml"})
+		if err != nil {
+			t.Fatalf("ConfigFromEnv failed: %v", err)
+		}
+		if !cfg.RequirePQ {
+			t.Fatal("expected cfg.RequirePQ default true when env is unset")
+		}
+		if !cfg.StrictZT {
+			t.Fatal("expected cfg.StrictZT default true")
+		}
+		if cfg.AllowHybridCrypto || cfg.AllowLegacyCrypto {
+			t.Fatalf("expected hybrid/legacy crypto default false, got hybrid=%v legacy=%v", cfg.AllowHybridCrypto, cfg.AllowLegacyCrypto)
+		}
+		propagateIngressPQEnv(BackendPolicyFromConfig(cfg))
+		if got := os.Getenv("INGRESS_REQUIRE_PQ"); got != "true" {
+			t.Fatalf("propagateIngressPQEnv did not set INGRESS_REQUIRE_PQ=true, got %q", got)
+		}
+	})
+
+	for _, optOut := range []struct {
+		name string
+		env  string
+		val  string
+	}{
+		{"EDGE_ALLOW_PLAINTEXT_HTTP", "EDGE_ALLOW_PLAINTEXT_HTTP", "true"},
+		{"INGRESS_ALLOW_PLAINTEXT_HTTP", "INGRESS_ALLOW_PLAINTEXT_HTTP", "true"},
+		{"EDGE_REQUIRE_PQ_false", "EDGE_REQUIRE_PQ", "false"},
+		{"HANZO_ZAP_REQUIRE_PQ_false", "HANZO_ZAP_REQUIRE_PQ", "false"},
+		{"INGRESS_REQUIRE_PQ_false", "INGRESS_REQUIRE_PQ", "false"},
+	} {
+		t.Run("ExplicitOptIn_"+optOut.name, func(t *testing.T) {
+			t.Setenv("EDGE_INGRESS_ENABLED", "true")
+			t.Setenv("EDGE_REQUIRE_PQ", "")
+			t.Setenv("HANZO_ZAP_REQUIRE_PQ", "")
+			t.Setenv("INGRESS_REQUIRE_PQ", "")
+			t.Setenv("EDGE_ALLOW_PLAINTEXT_HTTP", "")
+			t.Setenv("INGRESS_ALLOW_PLAINTEXT_HTTP", "")
+			t.Setenv(optOut.env, optOut.val)
+
+			cfg, err := ConfigFromEnv(nil)
+			if err != nil {
+				t.Fatalf("ConfigFromEnv failed: %v", err)
+			}
+			if cfg.RequirePQ {
+				t.Fatalf("explicit opt-in %s=%s must set cfg.RequirePQ=false", optOut.env, optOut.val)
+			}
+			propagateIngressPQEnv(BackendPolicyFromConfig(cfg))
+			if os.Getenv("INGRESS_REQUIRE_PQ") != "false" || os.Getenv("INGRESS_ALLOW_PLAINTEXT_HTTP") != "true" {
+				t.Fatalf("expected INGRESS_REQUIRE_PQ=false and INGRESS_ALLOW_PLAINTEXT_HTTP=true, got %q / %q",
+					os.Getenv("INGRESS_REQUIRE_PQ"), os.Getenv("INGRESS_ALLOW_PLAINTEXT_HTTP"))
+			}
+		})
+	}
+
 	for _, envVar := range []string{"EDGE_REQUIRE_PQ", "HANZO_ZAP_REQUIRE_PQ", "INGRESS_REQUIRE_PQ"} {
 		t.Run(envVar, func(t *testing.T) {
 			t.Setenv("EDGE_INGRESS_ENABLED", "true")
 			t.Setenv("EDGE_REQUIRE_PQ", "")
 			t.Setenv("HANZO_ZAP_REQUIRE_PQ", "")
 			t.Setenv("INGRESS_REQUIRE_PQ", "")
+			t.Setenv("EDGE_ALLOW_PLAINTEXT_HTTP", "")
+			t.Setenv("INGRESS_ALLOW_PLAINTEXT_HTTP", "")
 			t.Setenv("EDGE_DENY_LOOPBACK_HTTP", "")
 			t.Setenv("INGRESS_DENY_LOOPBACK_HTTP", "")
 			t.Setenv(envVar, "true")
@@ -96,6 +177,8 @@ func TestConfigFromEnvRequirePQAndEnvPropagation(t *testing.T) {
 	t.Run("DenyLoopbackPropagation", func(t *testing.T) {
 		t.Setenv("EDGE_INGRESS_ENABLED", "true")
 		t.Setenv("EDGE_REQUIRE_PQ", "true")
+		t.Setenv("EDGE_ALLOW_PLAINTEXT_HTTP", "")
+		t.Setenv("INGRESS_ALLOW_PLAINTEXT_HTTP", "")
 		t.Setenv("EDGE_DENY_LOOPBACK_HTTP", "true")
 		t.Setenv("INGRESS_REQUIRE_PQ", "")
 		t.Setenv("INGRESS_DENY_LOOPBACK_HTTP", "")
@@ -316,4 +399,266 @@ func TestFilterDynamicConfiguration_RequirePQAndStrictZT(t *testing.T) {
 			}
 		}
 	})
+}
+
+func makeSelfSignedP256Cert(t *testing.T) (*x509.Certificate, tls.Certificate) {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate P-256 key: %v", err)
+	}
+	tpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "p256-banned.test"},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &k.PublicKey, k)
+	if err != nil {
+		t.Fatalf("create P-256 cert: %v", err)
+	}
+	parsed, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("parse P-256 cert: %v", err)
+	}
+	return parsed, tls.Certificate{Certificate: [][]byte{der}, PrivateKey: k, Leaf: parsed}
+}
+
+func makeSelfSignedEd25519Cert(t *testing.T) (*x509.Certificate, tls.Certificate) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate Ed25519 key: %v", err)
+	}
+	tpl := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "ed25519.test"},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, pub, priv)
+	if err != nil {
+		t.Fatalf("create Ed25519 cert: %v", err)
+	}
+	parsed, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("parse Ed25519 cert: %v", err)
+	}
+	return parsed, tls.Certificate{Certificate: [][]byte{der}, PrivateKey: priv, Leaf: parsed}
+}
+
+func makeSelfSignedMLDSA65Cert(t *testing.T) (*x509.Certificate, tls.Certificate) {
+	t.Helper()
+	priv, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatalf("generate ML-DSA-65 key: %v", err)
+	}
+	tpl := &x509.Certificate{
+		SerialNumber: big.NewInt(3),
+		Subject:      pkix.Name{CommonName: "mldsa65.test"},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, priv.Public(), priv)
+	if err != nil {
+		t.Fatalf("create ML-DSA-65 cert: %v", err)
+	}
+	parsed, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("parse ML-DSA-65 cert: %v", err)
+	}
+	return parsed, tls.Certificate{Certificate: [][]byte{der}, PrivateKey: priv, Leaf: parsed}
+}
+
+func TestEdgeStrictPurePQDefaultAndUnconditionalP256Ban(t *testing.T) {
+	p256Cert, p256Pair := makeSelfSignedP256Cert(t)
+	edCert, edPair := makeSelfSignedEd25519Cert(t)
+	pqCert, pqPair := makeSelfSignedMLDSA65Cert(t)
+
+	// 1. Default (strict Pure-PQ): only MLKEM1024 + ML-DSA permitted.
+	if err := ValidateTLSCurves([]tls.CurveID{tls.MLKEM1024}, false, false); err != nil {
+		t.Fatalf("default Pure-PQ rejected MLKEM1024: %v", err)
+	}
+	if err := ValidateTLSCurves([]tls.CurveID{tls.X25519MLKEM768}, false, false); !errors.Is(err, ErrPurePQRequired) {
+		t.Fatalf("default Pure-PQ must reject X25519MLKEM768 with ErrPurePQRequired, got %v", err)
+	}
+	if err := ValidateTLSCurves([]tls.CurveID{tls.X25519}, false, false); !errors.Is(err, ErrPurePQRequired) {
+		t.Fatalf("default Pure-PQ must reject X25519 with ErrPurePQRequired, got %v", err)
+	}
+	if err := ValidateCertificate(pqCert, false, false); err != nil {
+		t.Fatalf("default Pure-PQ rejected ML-DSA-65 cert: %v", err)
+	}
+	if err := ValidateCertificate(edCert, false, false); !errors.Is(err, ErrPurePQRequired) {
+		t.Fatalf("default Pure-PQ must reject Ed25519 cert with ErrPurePQRequired, got %v", err)
+	}
+
+	// 2. Hybrid & legacy opt-in permit non-P256 curves/certs, while NIST P-256
+	//    remains STRICTLY BANNED UNCONDITIONALLY across all 4 flag combinations.
+	for _, tc := range []struct {
+		name        string
+		allowHybrid bool
+		allowLegacy bool
+	}{
+		{"StrictPurePQ", false, false},
+		{"HybridOptIn", true, false},
+		{"LegacyOptIn", false, true},
+		{"HybridAndLegacyOptIn", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var wg sync.WaitGroup
+			for i := 0; i < 4; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for _, banned := range []tls.CurveID{tls.CurveP256, tls.SecP256r1MLKEM768} {
+						if err := ValidateTLSCurves([]tls.CurveID{banned}, tc.allowHybrid, tc.allowLegacy); !errors.Is(err, ErrP256Forbidden) {
+							t.Errorf("ValidateTLSCurves(%v, hybrid=%v, legacy=%v) = %v, want ErrP256Forbidden", banned, tc.allowHybrid, tc.allowLegacy, err)
+						}
+						if _, err := HardenTLSConfig(&tls.Config{CurvePreferences: []tls.CurveID{banned}}, tc.allowHybrid, tc.allowLegacy); !errors.Is(err, ErrP256Forbidden) {
+							t.Errorf("HardenTLSConfig(curve=%v) = %v, want ErrP256Forbidden", banned, err)
+						}
+						if err := VerifyTLSState(&tls.ConnectionState{Version: tls.VersionTLS13, CurveID: banned}, tc.allowHybrid, tc.allowLegacy); !errors.Is(err, ErrP256Forbidden) {
+							t.Errorf("VerifyTLSState(curve=%v) = %v, want ErrP256Forbidden", banned, err)
+						}
+					}
+					for _, alias := range []string{"CurveP256", "secp256r1", "P-256", "p256", "SecP256r1MLKEM768"} {
+						if err := ValidateTLSCurveName(alias, tc.allowHybrid, tc.allowLegacy); !errors.Is(err, ErrP256Forbidden) {
+							t.Errorf("ValidateTLSCurveName(%q) = %v, want ErrP256Forbidden", alias, err)
+						}
+					}
+					if err := ValidateCertificate(p256Cert, tc.allowHybrid, tc.allowLegacy); !errors.Is(err, ErrP256Forbidden) {
+						t.Errorf("ValidateCertificate(P-256) = %v, want ErrP256Forbidden", err)
+					}
+					if _, err := HardenTLSConfig(&tls.Config{Certificates: []tls.Certificate{p256Pair}}, tc.allowHybrid, tc.allowLegacy); !errors.Is(err, ErrP256Forbidden) {
+						t.Errorf("HardenTLSConfig(P-256 cert) = %v, want ErrP256Forbidden", err)
+					}
+					if err := VerifyTLSState(&tls.ConnectionState{
+						Version:          tls.VersionTLS13,
+						CurveID:          tls.MLKEM1024,
+						PeerCertificates: []*x509.Certificate{p256Cert},
+					}, tc.allowHybrid, tc.allowLegacy); !errors.Is(err, ErrP256Forbidden) {
+						t.Errorf("VerifyTLSState(P-256 peer cert) = %v, want ErrP256Forbidden", err)
+					}
+					for _, c := range CurvePreferencesForPolicy(tc.allowHybrid, tc.allowLegacy) {
+						if IsBannedP256Curve(c) {
+							t.Errorf("CurvePreferencesForPolicy(%v, %v) contains banned P-256 curve %v", tc.allowHybrid, tc.allowLegacy, c)
+						}
+					}
+				}()
+			}
+			wg.Wait()
+
+			// Dynamic TLS options containing P-256 are stripped even under hybrid+legacy opt-in.
+			conf := dynamic.Configuration{
+				TLS: &dynamic.TLSConfiguration{
+					Options: map[string]ingresstls.Options{
+						"default": {CurvePreferences: []string{"MLKEM1024", "CurveP256", "secp256r1", "SecP256r1MLKEM768"}},
+					},
+				},
+			}
+			policy := BackendPolicy{
+				StrictZT:          false,
+				RequirePQ:         false,
+				AllowHybridCrypto: tc.allowHybrid,
+				AllowLegacyCrypto: tc.allowLegacy,
+			}
+			filtered, rejected := FilterDynamicConfiguration(conf, policy, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			gotCurves := filtered.TLS.Options["default"].CurvePreferences
+			if len(gotCurves) != 1 || gotCurves[0] != "MLKEM1024" {
+				t.Fatalf("FilterDynamicConfiguration kept %v, want [MLKEM1024]", gotCurves)
+			}
+			if len(rejected) != 3 {
+				t.Fatalf("expected 3 rejected P-256 curves, got %d (%+v)", len(rejected), rejected)
+			}
+		})
+	}
+
+	// 3. End-to-end TLS handshake verification under -race:
+	//    HardenTLSConfig with legacy+hybrid opt-in connects to X25519+Ed25519
+	//    and MLKEM1024+ML-DSA-65, but ALWAYS fails closed against P-256 cert and P-256 KEM!
+	startTLSServer := func(cfg *tls.Config) string {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen: %v", err)
+		}
+		tln := tls.NewListener(ln, cfg)
+		go func() {
+			for {
+				c, err := tln.Accept()
+				if err != nil {
+					return
+				}
+				go func(nc net.Conn) {
+					defer nc.Close()
+					_ = nc.(*tls.Conn).Handshake()
+				}(c)
+			}
+		}()
+		t.Cleanup(func() { _ = tln.Close() })
+		return ln.Addr().String()
+	}
+
+	pqAddr := startTLSServer(&tls.Config{
+		Certificates:     []tls.Certificate{pqPair},
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.MLKEM1024},
+	})
+	edAddr := startTLSServer(&tls.Config{
+		Certificates:     []tls.Certificate{edPair},
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519},
+	})
+	p256CertAddr := startTLSServer(&tls.Config{
+		Certificates:     []tls.Certificate{p256Pair},
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.MLKEM1024},
+	})
+	p256KEMAddr := startTLSServer(&tls.Config{
+		Certificates:     []tls.Certificate{edPair},
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.CurveP256},
+	})
+
+	strictCli, err := HardenTLSConfig(&tls.Config{InsecureSkipVerify: true}, false, false)
+	if err != nil {
+		t.Fatalf("HardenTLSConfig strict: %v", err)
+	}
+	if c, err := tls.Dial("tcp", pqAddr, strictCli); err != nil {
+		t.Fatalf("strict Pure-PQ client failed against MLKEM1024+ML-DSA-65 server: %v", err)
+	} else {
+		_ = c.Close()
+	}
+	if c, err := tls.Dial("tcp", edAddr, strictCli); err == nil {
+		_ = c.Close()
+		t.Fatal("strict Pure-PQ client MUST reject X25519+Ed25519 server")
+	}
+
+	legacyCli, err := HardenTLSConfig(&tls.Config{InsecureSkipVerify: true}, true, true)
+	if err != nil {
+		t.Fatalf("HardenTLSConfig legacy: %v", err)
+	}
+	if c, err := tls.Dial("tcp", edAddr, legacyCli); err != nil {
+		t.Fatalf("legacy opt-in client failed against X25519+Ed25519 server: %v", err)
+	} else {
+		_ = c.Close()
+	}
+	if c, err := tls.Dial("tcp", p256CertAddr, legacyCli); err == nil {
+		_ = c.Close()
+		t.Fatal("legacy opt-in client MUST unconditionally reject P-256 cert server")
+	} else if !errors.Is(err, ErrP256Forbidden) {
+		t.Fatalf("P-256 cert server expected ErrP256Forbidden, got %v", err)
+	}
+	if c, err := tls.Dial("tcp", p256KEMAddr, legacyCli); err == nil {
+		_ = c.Close()
+		t.Fatal("legacy opt-in client MUST unconditionally reject CurveP256 KEM server")
+	}
 }

@@ -40,6 +40,8 @@ func main() {
 		"zt", cfg.ZTEnabled,
 		"strict_zt", cfg.StrictZT,
 		"require_pq", cfg.RequirePQ,
+		"allow_hybrid_crypto", cfg.AllowHybridCrypto,
+		"allow_legacy_crypto", cfg.AllowLegacyCrypto,
 	)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

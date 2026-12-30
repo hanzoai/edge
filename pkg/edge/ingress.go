@@ -49,9 +49,11 @@ import (
 // QuasarHA, ZAP, staticFiles, and goVanity engines with zero duplicated proxy logic.
 func RunIngress(ctx context.Context, args []string, logger *slog.Logger) error {
 	policy := BackendPolicy{
-		StrictZT:         envBool("EDGE_STRICT_ZT", true),
-		RequirePQ:        requirePQFromEnv(),
-		DenyLoopbackHTTP: denyLoopbackHTTPFromEnv(),
+		StrictZT:          envBool("EDGE_STRICT_ZT", true),
+		RequirePQ:         requirePQFromEnv(),
+		DenyLoopbackHTTP:  denyLoopbackHTTPFromEnv(),
+		AllowHybridCrypto: allowHybridCryptoFromEnv(),
+		AllowLegacyCrypto: allowLegacyCryptoFromEnv(),
 	}
 	return runIngress(ctx, args, logger, configuredWeb(Config{IngressEnabled: true}), policy)
 }
@@ -65,25 +67,38 @@ type RejectedBackend struct {
 	Reason   error
 }
 
-// propagateIngressPQEnv passes INGRESS_REQUIRE_PQ (and INGRESS_DENY_LOOPBACK_HTTP)
-// through to the embedded hanzo.ai/ingress transport layer whenever edge PQ
-// enforcement is enabled.
+// propagateIngressPQEnv passes INGRESS_REQUIRE_PQ, INGRESS_ALLOW_PLAINTEXT_HTTP,
+// INGRESS_DENY_LOOPBACK_HTTP, and crypto opt-in env vars through to the
+// embedded hanzo.ai/ingress transport layer so both layers enforce the exact
+// same Strict Pure-PQ default and explicit opt-in semantics.
 func propagateIngressPQEnv(policy BackendPolicy) {
 	if policy.RequirePQ {
 		_ = os.Setenv("INGRESS_REQUIRE_PQ", "true")
+		_ = os.Unsetenv("INGRESS_ALLOW_PLAINTEXT_HTTP")
+	} else {
+		_ = os.Setenv("INGRESS_REQUIRE_PQ", "false")
+		_ = os.Setenv("INGRESS_ALLOW_PLAINTEXT_HTTP", "true")
 	}
 	if policy.DenyLoopbackHTTP {
 		_ = os.Setenv("INGRESS_DENY_LOOPBACK_HTTP", "true")
 	}
+	if policy.AllowHybridCrypto {
+		_ = os.Setenv("HANZO_ALLOW_HYBRID_CRYPTO", "true")
+	}
+	if policy.AllowLegacyCrypto {
+		_ = os.Setenv("HANZO_ALLOW_LEGACY_CRYPTO", "true")
+	}
 }
 
 // FilterDynamicConfiguration validates all dynamic HTTP/TCP backend targets
-// against policy without mutating conf in place. Any disallowed backend server
-// (such as a non-loopback plaintext http:// URL when RequirePQ is enabled, or
-// a non-*.zt / non-loopback target when StrictZT is enabled) is quarantined
-// fail-closed so it is never loaded into a live router or health checker.
+// and TLS option curve lists against policy without mutating conf in place.
+// Any disallowed backend server (such as a non-loopback plaintext http:// URL
+// when RequirePQ is enabled, or a non-*.zt / non-loopback target when StrictZT
+// is enabled) and any banned NIST P-256 curve preference (unconditionally, even
+// under hybrid/legacy opt-in) is quarantined fail-closed.
 func FilterDynamicConfiguration(conf dynamic.Configuration, policy BackendPolicy, logger *slog.Logger) (dynamic.Configuration, []RejectedBackend) {
-	if !policy.StrictZT && !policy.RequirePQ {
+	hasTLSOptions := conf.TLS != nil && len(conf.TLS.Options) > 0
+	if !policy.StrictZT && !policy.RequirePQ && !hasTLSOptions {
 		return conf, nil
 	}
 	if logger == nil {
@@ -95,7 +110,7 @@ func FilterDynamicConfiguration(conf dynamic.Configuration, policy BackendPolicy
 	}
 
 	var rejected []RejectedBackend
-	if cp.HTTP != nil && len(cp.HTTP.Services) > 0 {
+	if (policy.StrictZT || policy.RequirePQ) && cp.HTTP != nil && len(cp.HTTP.Services) > 0 {
 		for _, svcName := range slices.Sorted(maps.Keys(cp.HTTP.Services)) {
 			svc := cp.HTTP.Services[svcName]
 			if svc == nil || svc.LoadBalancer == nil || len(svc.LoadBalancer.Servers) == 0 {
@@ -159,6 +174,38 @@ func FilterDynamicConfiguration(conf dynamic.Configuration, policy BackendPolicy
 			} else {
 				svc.LoadBalancer.Servers = kept
 			}
+		}
+	}
+
+	// Unconditionally strip banned NIST P-256 curve preferences from dynamic TLS
+	// options (even if hybrid or legacy crypto opt-in is enabled).
+	if cp.TLS != nil && len(cp.TLS.Options) > 0 {
+		for _, optName := range slices.Sorted(maps.Keys(cp.TLS.Options)) {
+			opt := cp.TLS.Options[optName]
+			if len(opt.CurvePreferences) == 0 {
+				continue
+			}
+			kept := make([]string, 0, len(opt.CurvePreferences))
+			for _, curve := range opt.CurvePreferences {
+				if IsBannedP256CurveName(curve) {
+					err := fmt.Errorf("%w: TLS option %q curve %q", ErrP256Forbidden, optName, curve)
+					rejected = append(rejected, RejectedBackend{
+						Protocol: "tls",
+						Service:  optName,
+						Target:   curve,
+						Reason:   err,
+					})
+					logger.Error("stripping unconditionally banned NIST P-256 curve from dynamic TLS option",
+						"option", optName,
+						"curve", curve,
+						"error", err,
+					)
+					continue
+				}
+				kept = append(kept, curve)
+			}
+			opt.CurvePreferences = kept
+			cp.TLS.Options[optName] = opt
 		}
 	}
 
