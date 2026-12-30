@@ -39,6 +39,7 @@ func main() {
 		"egress", cfg.EgressEnabled,
 		"zt", cfg.ZTEnabled,
 		"strict_zt", cfg.StrictZT,
+		"require_pq", cfg.RequirePQ,
 	)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

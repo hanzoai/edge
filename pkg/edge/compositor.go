@@ -52,7 +52,7 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	}
 	if cfg.IngressEnabled {
 		launch("ingress", func(c context.Context) error {
-			return runIngress(c, cfg.IngressArgs, logger, web)
+			return runIngress(c, cfg.IngressArgs, logger, web, BackendPolicyFromConfig(cfg))
 		})
 	}
 	if cfg.EgressEnabled {

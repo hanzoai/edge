@@ -48,10 +48,124 @@ import (
 // static/dynamic config, Pure-PQ TLS 1.3, hanzo.ai/fabric (*.zt) dialer,
 // QuasarHA, ZAP, staticFiles, and goVanity engines with zero duplicated proxy logic.
 func RunIngress(ctx context.Context, args []string, logger *slog.Logger) error {
-	return runIngress(ctx, args, logger, configuredWeb(Config{IngressEnabled: true}))
+	policy := BackendPolicy{
+		StrictZT:         envBool("EDGE_STRICT_ZT", true),
+		RequirePQ:        requirePQFromEnv(),
+		DenyLoopbackHTTP: denyLoopbackHTTPFromEnv(),
+	}
+	return runIngress(ctx, args, logger, configuredWeb(Config{IngressEnabled: true}), policy)
 }
 
-func runIngress(ctx context.Context, args []string, logger *slog.Logger, web *drain.Web) error {
+// RejectedBackend records a dynamic ingress backend quarantined fail-closed by
+// BackendPolicy during route config validation/reload.
+type RejectedBackend struct {
+	Protocol string
+	Service  string
+	Target   string
+	Reason   error
+}
+
+// propagateIngressPQEnv passes INGRESS_REQUIRE_PQ (and INGRESS_DENY_LOOPBACK_HTTP)
+// through to the embedded hanzo.ai/ingress transport layer whenever edge PQ
+// enforcement is enabled.
+func propagateIngressPQEnv(policy BackendPolicy) {
+	if policy.RequirePQ {
+		_ = os.Setenv("INGRESS_REQUIRE_PQ", "true")
+	}
+	if policy.DenyLoopbackHTTP {
+		_ = os.Setenv("INGRESS_DENY_LOOPBACK_HTTP", "true")
+	}
+}
+
+// FilterDynamicConfiguration validates all dynamic HTTP/TCP backend targets
+// against policy without mutating conf in place. Any disallowed backend server
+// (such as a non-loopback plaintext http:// URL when RequirePQ is enabled, or
+// a non-*.zt / non-loopback target when StrictZT is enabled) is quarantined
+// fail-closed so it is never loaded into a live router or health checker.
+func FilterDynamicConfiguration(conf dynamic.Configuration, policy BackendPolicy, logger *slog.Logger) (dynamic.Configuration, []RejectedBackend) {
+	if !policy.StrictZT && !policy.RequirePQ {
+		return conf, nil
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	cp := conf.DeepCopy()
+	if cp == nil {
+		return conf, nil
+	}
+
+	var rejected []RejectedBackend
+	if cp.HTTP != nil && len(cp.HTTP.Services) > 0 {
+		for _, svcName := range slices.Sorted(maps.Keys(cp.HTTP.Services)) {
+			svc := cp.HTTP.Services[svcName]
+			if svc == nil || svc.LoadBalancer == nil || len(svc.LoadBalancer.Servers) == 0 {
+				continue
+			}
+			kept := make([]dynamic.Server, 0, len(svc.LoadBalancer.Servers))
+			for _, srv := range svc.LoadBalancer.Servers {
+				if err := policy.ValidateHTTPBackendURL(srv.URL); err != nil {
+					rejected = append(rejected, RejectedBackend{
+						Protocol: "http",
+						Service:  svcName,
+						Target:   srv.URL,
+						Reason:   err,
+					})
+					logger.Error("quarantining disallowed HTTP backend server",
+						"service", svcName,
+						"url", srv.URL,
+						"strict_zt", policy.StrictZT,
+						"require_pq", policy.RequirePQ,
+						"error", err,
+					)
+					continue
+				}
+				kept = append(kept, srv)
+			}
+			if len(kept) == 0 {
+				svc.LoadBalancer.Servers = nil
+			} else {
+				svc.LoadBalancer.Servers = kept
+			}
+		}
+	}
+
+	if policy.StrictZT && cp.TCP != nil && len(cp.TCP.Services) > 0 {
+		for _, svcName := range slices.Sorted(maps.Keys(cp.TCP.Services)) {
+			svc := cp.TCP.Services[svcName]
+			if svc == nil || svc.LoadBalancer == nil || len(svc.LoadBalancer.Servers) == 0 {
+				continue
+			}
+			kept := make([]dynamic.TCPServer, 0, len(svc.LoadBalancer.Servers))
+			for _, srv := range svc.LoadBalancer.Servers {
+				if err := policy.ValidateTCPBackendAddr(srv.Address); err != nil {
+					rejected = append(rejected, RejectedBackend{
+						Protocol: "tcp",
+						Service:  svcName,
+						Target:   srv.Address,
+						Reason:   err,
+					})
+					logger.Error("quarantining disallowed TCP backend server",
+						"service", svcName,
+						"address", srv.Address,
+						"strict_zt", policy.StrictZT,
+						"error", err,
+					)
+					continue
+				}
+				kept = append(kept, srv)
+			}
+			if len(kept) == 0 {
+				svc.LoadBalancer.Servers = nil
+			} else {
+				svc.LoadBalancer.Servers = kept
+			}
+		}
+	}
+
+	return *cp, rejected
+}
+
+func runIngress(ctx context.Context, args []string, logger *slog.Logger, web *drain.Web, policy BackendPolicy) error {
 	tConfig := ingresscmd.NewIngressConfiguration()
 	loaders := []cli.ResourceLoader{
 		&tcli.DeprecationLoader{},
@@ -67,7 +181,7 @@ func runIngress(ctx context.Context, args []string, logger *slog.Logger, web *dr
 		Configuration: tConfig,
 		Resources:     loaders,
 		Run: func(_ []string) error {
-			runErr = runIngressServer(ctx, &tConfig.Configuration, logger, web)
+			runErr = runIngressServer(ctx, &tConfig.Configuration, logger, web, policy)
 			return runErr
 		},
 	}
@@ -83,8 +197,9 @@ func runIngress(ctx context.Context, args []string, logger *slog.Logger, web *dr
 	return runErr
 }
 
-func runIngressServer(ctx context.Context, cfg *static.Configuration, logger *slog.Logger, web *drain.Web) error {
+func runIngressServer(ctx context.Context, cfg *static.Configuration, logger *slog.Logger, web *drain.Web, policy BackendPolicy) error {
 	setupIngressLogger(cfg)
+	propagateIngressPQEnv(policy)
 	http.DefaultTransport.(*http.Transport).Proxy = http.ProxyFromEnvironment
 
 	cfg.SetEffectiveConfiguration()
@@ -102,7 +217,7 @@ func runIngressServer(ctx context.Context, cfg *static.Configuration, logger *sl
 		}
 		defer control.Close()
 	}
-	svr, err := buildIngressServer(ctx, cfg, web)
+	svr, err := buildIngressServer(ctx, cfg, web, policy, logger)
 	if err != nil {
 		return err
 	}
@@ -110,7 +225,11 @@ func runIngressServer(ctx context.Context, cfg *static.Configuration, logger *sl
 		cfg.Ping.WithContext(ctx)
 	}
 
-	logger.Info("ingress plane started", "version", version.Version)
+	logger.Info("ingress plane started",
+		"version", version.Version,
+		"strict_zt", policy.StrictZT,
+		"require_pq", policy.RequirePQ,
+	)
 	svr.Start(ctx)
 	defer svr.Close()
 	svr.Wait()
@@ -136,7 +255,7 @@ func setupIngressLogger(cfg *static.Configuration) {
 	zerolog.DefaultContextLogger = &log.Logger
 }
 
-func buildIngressServer(ctx context.Context, cfg *static.Configuration, web *drain.Web) (*server.Server, error) {
+func buildIngressServer(ctx context.Context, cfg *static.Configuration, web *drain.Web, policy BackendPolicy, logger *slog.Logger) (*server.Server, error) {
 	providerAggregator := aggregator.NewProviderAggregator(*cfg.Providers)
 	routinesPool := safe.NewPool(ctx)
 
@@ -233,7 +352,15 @@ func buildIngressServer(ctx context.Context, cfg *static.Configuration, web *dra
 		dialerManager.Update(conf.TCP.ServersTransports)
 	})
 	watcher.AddListener(func(conf dynamic.Configuration) {
-		rtConf := runtime.NewConfig(conf)
+		filtered, rejected := FilterDynamicConfiguration(conf, policy, logger)
+		if len(rejected) > 0 {
+			log.Error().
+				Int("rejected_count", len(rejected)).
+				Bool("strict_zt", policy.StrictZT).
+				Bool("require_pq", policy.RequirePQ).
+				Msg("quarantined disallowed dynamic ingress backends (fail-closed)")
+		}
+		rtConf := runtime.NewConfig(filtered)
 		routers, udpRouters := routerFactory.CreateRouters(rtConf)
 		if rt := routers["web"]; web != nil && rt != nil {
 			h := rt.GetHTTPHandler()

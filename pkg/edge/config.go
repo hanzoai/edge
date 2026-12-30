@@ -31,6 +31,15 @@ type Config struct {
 
 	// StrictZT enforces fail-closed *.zt / loopback validation on backend URLs.
 	StrictZT bool
+
+	// RequirePQ enforces fail-closed zero-plaintext-HTTP validation on dynamic
+	// backend URLs and propagates INGRESS_REQUIRE_PQ=true to the embedded
+	// ingress plane (EDGE_REQUIRE_PQ / HANZO_ZAP_REQUIRE_PQ / INGRESS_REQUIRE_PQ).
+	RequirePQ bool
+
+	// DenyLoopbackHTTP forbids plaintext http:// even to loopback addresses when
+	// RequirePQ is enabled (EDGE_DENY_LOOPBACK_HTTP / INGRESS_DENY_LOOPBACK_HTTP).
+	DenyLoopbackHTTP bool
 }
 
 // ConfigFromEnv builds an edge Config from environment variables and CLI args.
@@ -45,6 +54,8 @@ func ConfigFromEnv(args []string) (Config, error) {
 		ZTEnabled:        envBool("EDGE_ZT_ENABLED", false),
 		ZTHome:           strings.TrimSpace(os.Getenv("ZT_HOME")),
 		StrictZT:         envBool("EDGE_STRICT_ZT", true),
+		RequirePQ:        requirePQFromEnv(),
+		DenyLoopbackHTTP: denyLoopbackHTTPFromEnv(),
 	}
 	if !hasConfigFlag(cfg.IngressArgs) && os.Getenv("EDGE_INGRESS_CONFIG") != "" {
 		cfg.IngressArgs = append([]string{"--configFile=" + os.Getenv("EDGE_INGRESS_CONFIG")}, cfg.IngressArgs...)
@@ -86,6 +97,17 @@ func envBool(key string, fallback bool) bool {
 	default:
 		return fallback
 	}
+}
+
+func requirePQFromEnv() bool {
+	return envBool("EDGE_REQUIRE_PQ", false) ||
+		envBool("HANZO_ZAP_REQUIRE_PQ", false) ||
+		envBool("INGRESS_REQUIRE_PQ", false)
+}
+
+func denyLoopbackHTTPFromEnv() bool {
+	return envBool("EDGE_DENY_LOOPBACK_HTTP", false) ||
+		envBool("INGRESS_DENY_LOOPBACK_HTTP", false)
 }
 
 func firstNonEmpty(vals ...string) string {

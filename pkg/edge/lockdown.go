@@ -32,7 +32,7 @@ func ValidateLoopbackAddr(addr string) error {
 func ValidateZTBackendURL(rawURL string) error {
 	s := strings.TrimSpace(rawURL)
 	if scheme, host, ok := fastSplitURLSchemeHost(s); ok {
-		if strings.EqualFold(scheme, "zt") {
+		if hasZTSchemeToken(scheme) {
 			return nil
 		}
 		if isLoopbackHost(host) || hasZTSuffix(host) {
@@ -51,7 +51,7 @@ func ValidateZTBackendURL(rawURL string) error {
 	if host == "" {
 		return fmt.Errorf("backend URL %q missing host", rawURL)
 	}
-	if u.Scheme == "zt" {
+	if hasZTSchemeToken(u.Scheme) {
 		return nil
 	}
 	if isLoopbackHost(host) {
@@ -61,6 +61,153 @@ func ValidateZTBackendURL(rawURL string) error {
 		return nil
 	}
 	return fmt.Errorf("backend host %q rejected: edge requires loopback or Pure-PQ hanzozt (*.zt / zt://) fabric", host)
+}
+
+// ValidateZTBackendAddr enforces the Zero-Trust edge lockdown invariant on a
+// TCP backend address (host:port or zt://<svc>): every backend dialed MUST
+// target loopback or the Pure-PQ hanzozt (*.zt / zt://) fabric.
+func ValidateZTBackendAddr(rawAddr string) error {
+	s := strings.TrimSpace(rawAddr)
+	if s == "" {
+		return fmt.Errorf("empty backend address")
+	}
+	if strings.Contains(s, "://") {
+		return ValidateZTBackendURL(s)
+	}
+	host := s
+	if h, _, err := net.SplitHostPort(s); err == nil {
+		host = h
+	} else {
+		host = strings.TrimPrefix(strings.TrimSuffix(s, "]"), "[")
+	}
+	if isLoopbackHost(host) || hasZTSuffix(host) {
+		return nil
+	}
+	return fmt.Errorf("backend address %q rejected: edge requires loopback or Pure-PQ hanzozt (*.zt / zt://) fabric", strings.ToLower(host))
+}
+
+// ValidatePQBackendURL enforces zero-plaintext-HTTP on HTTP backend URLs when
+// EDGE_REQUIRE_PQ / HANZO_ZAP_REQUIRE_PQ / INGRESS_REQUIRE_PQ is enabled.
+// Allowed targets:
+//   - Pure-PQ ZAP schemes (zap+pq://, zap+purepq://, zap+native+pq://, etc., including +zt variants)
+//   - HTTPS / WSS (strict PQ TLS 1.3 via hanzo-ingress, including +zt variants)
+//   - Strictly loopback HTTP (127.0.0.1 / ::1 / localhost) unless denyLoopbackHTTP is true
+//
+// Any non-loopback plaintext http://, h2c://, ws://, or zt:// (which normalizes
+// to plaintext http://) is rejected fail-closed.
+func ValidatePQBackendURL(rawURL string, denyLoopbackHTTP bool) error {
+	s := strings.TrimSpace(rawURL)
+	var scheme, host string
+	if sc, h, ok := fastSplitURLSchemeHost(s); ok {
+		scheme, host = sc, h
+	} else {
+		u, err := url.Parse(s)
+		if err != nil {
+			return fmt.Errorf("invalid backend URL %q: %w", rawURL, err)
+		}
+		scheme = u.Scheme
+		host = u.Hostname()
+	}
+	normScheme := strings.ToLower(strings.TrimSpace(scheme))
+	if normScheme == "" {
+		return fmt.Errorf("backend URL %q missing scheme", rawURL)
+	}
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return fmt.Errorf("backend URL %q missing host", rawURL)
+	}
+	if isPQEncryptedScheme(normScheme) {
+		return nil
+	}
+	if (normScheme == "http" || normScheme == "h2c" || normScheme == "ws") &&
+		!denyLoopbackHTTP && isLoopbackHost(host) {
+		return nil
+	}
+	return fmt.Errorf("backend URL %q rejected: plaintext scheme %q to host %q forbidden when PQ transport is required (use zap+pq:// or https://)", rawURL, normScheme, host)
+}
+
+// BackendPolicy controls fail-closed runtime validation of dynamic ingress
+// backend routes in hanzo-edge.
+type BackendPolicy struct {
+	StrictZT         bool
+	RequirePQ        bool
+	DenyLoopbackHTTP bool
+}
+
+// BackendPolicyFromConfig extracts the ingress backend enforcement policy from cfg.
+func BackendPolicyFromConfig(cfg Config) BackendPolicy {
+	return BackendPolicy{
+		StrictZT:         cfg.StrictZT,
+		RequirePQ:        cfg.RequirePQ,
+		DenyLoopbackHTTP: cfg.DenyLoopbackHTTP,
+	}
+}
+
+// ValidateHTTPBackendURL applies enabled StrictZT and RequirePQ invariants to
+// an HTTP service backend URL.
+func (p BackendPolicy) ValidateHTTPBackendURL(rawURL string) error {
+	if p.StrictZT {
+		if err := ValidateZTBackendURL(rawURL); err != nil {
+			return err
+		}
+	}
+	if p.RequirePQ {
+		if err := ValidatePQBackendURL(rawURL, p.DenyLoopbackHTTP); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateTCPBackendAddr applies StrictZT validation to a TCP service backend address.
+func (p BackendPolicy) ValidateTCPBackendAddr(addr string) error {
+	if p.StrictZT {
+		if err := ValidateZTBackendAddr(addr); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func hasZTSchemeToken(scheme string) bool {
+	lower := strings.ToLower(strings.TrimSpace(scheme))
+	if lower == "zt" {
+		return true
+	}
+	if !strings.Contains(lower, "+") {
+		return false
+	}
+	for _, tok := range strings.Split(lower, "+") {
+		if tok == "zt" {
+			return true
+		}
+	}
+	return false
+}
+
+func stripZTScheme(scheme string) string {
+	lower := strings.ToLower(strings.TrimSpace(scheme))
+	if !strings.Contains(lower, "+") {
+		return lower
+	}
+	parts := strings.Split(lower, "+")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p != "" && p != "zt" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, "+")
+}
+
+func isPQEncryptedScheme(scheme string) bool {
+	base := stripZTScheme(scheme)
+	switch base {
+	case "https", "wss", "zap", "zaps", "zap+pq", "zap+purepq", "zap+tls", "zap+native", "zap+native+pq":
+		return true
+	default:
+		return false
+	}
 }
 
 // fastSplitURLSchemeHost extracts scheme and hostname from clean authority URLs
