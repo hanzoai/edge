@@ -97,8 +97,9 @@ func propagateIngressPQEnv(policy BackendPolicy) {
 // is enabled) and any banned NIST P-256 curve preference (unconditionally, even
 // under hybrid/legacy opt-in) is quarantined fail-closed.
 func FilterDynamicConfiguration(conf dynamic.Configuration, policy BackendPolicy, logger *slog.Logger) (dynamic.Configuration, []RejectedBackend) {
+	hasHTTPServices := conf.HTTP != nil && len(conf.HTTP.Services) > 0
 	hasTLSOptions := conf.TLS != nil && len(conf.TLS.Options) > 0
-	if !policy.StrictZT && !policy.RequirePQ && !hasTLSOptions {
+	if !policy.StrictZT && !policy.RequirePQ && !hasHTTPServices && !hasTLSOptions {
 		return conf, nil
 	}
 	if logger == nil {
@@ -110,7 +111,7 @@ func FilterDynamicConfiguration(conf dynamic.Configuration, policy BackendPolicy
 	}
 
 	var rejected []RejectedBackend
-	if (policy.StrictZT || policy.RequirePQ) && cp.HTTP != nil && len(cp.HTTP.Services) > 0 {
+	if cp.HTTP != nil && len(cp.HTTP.Services) > 0 {
 		for _, svcName := range slices.Sorted(maps.Keys(cp.HTTP.Services)) {
 			svc := cp.HTTP.Services[svcName]
 			if svc == nil || svc.LoadBalancer == nil || len(svc.LoadBalancer.Servers) == 0 {

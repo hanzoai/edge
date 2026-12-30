@@ -74,6 +74,9 @@ func ConfigFromEnv(args []string) (Config, error) {
 	if !hasConfigFlag(cfg.IngressArgs) && os.Getenv("EDGE_INGRESS_CONFIG") != "" {
 		cfg.IngressArgs = append([]string{"--configFile=" + os.Getenv("EDGE_INGRESS_CONFIG")}, cfg.IngressArgs...)
 	}
+	if err := ValidateZapProtocolEnv(os.Getenv("INGRESS_ZAP_PROTOCOL")); err != nil {
+		return Config{}, err
+	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}

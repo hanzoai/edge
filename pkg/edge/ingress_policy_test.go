@@ -24,12 +24,17 @@ import (
 )
 
 func TestValidatePQBackendURL(t *testing.T) {
+	// PQ ZAP (Pure Native Binary PQ ZAP) + PQ HTTP (Strict Pure-PQ https/wss) + loopback HTTP.
 	allowed := []string{
+		"zap://cloud.zt:9653",
 		"zap+pq://cloud.zt:9653",
 		"zap+purepq://cloud.zt:9653",
 		"zap+pq+zt://cloud:9653",
+		"zap+native://gateway.zt:9653",
 		"zap+native+pq://gateway.zt:9653",
 		"https://s3.zt:9005",
+		"https://127.0.0.1:1285",
+		"https://127.0.0.1:3023",
 		"https://api.hanzo.ai",
 		"zt+https://s3:9005",
 		"wss://stream.zt:8443",
@@ -43,7 +48,33 @@ func TestValidatePQBackendURL(t *testing.T) {
 		}
 	}
 
-	rejected := []string{
+	// Differentiate PQ ZAP vs PQ HTTP cleanly.
+	if !IsNativePQZAPScheme("zap+pq") || !IsNativePQZAPScheme("zap+native+pq") || IsNativePQZAPScheme("https") || IsNativePQZAPScheme("zap-http") {
+		t.Fatal("IsNativePQZAPScheme misclassified scheme")
+	}
+	if !IsPQHTTPScheme("https") || !IsPQHTTPScheme("wss") || !IsPQHTTPScheme("zt+https") || IsPQHTTPScheme("http") || IsPQHTTPScheme("zap+pq") {
+		t.Fatal("IsPQHTTPScheme misclassified scheme")
+	}
+
+	// Legacy ZAP-HTTP/1.0 is strictly forbidden unconditionally (even on loopback and even when RequirePQ=false).
+	zapHTTPRejected := []string{
+		"zap-http://cloud.zt:9653",
+		"zaphttp://cloud.zt:9653",
+		"zap+http://cloud.zt:9653",
+		"zap-http+zt://cloud:9653",
+		"zap-http://127.0.0.1:9653",
+	}
+	for _, u := range zapHTTPRejected {
+		if err := ValidatePQBackendURL(u, false); !errors.Is(err, ErrZapHTTPForbidden) {
+			t.Errorf("ValidatePQBackendURL(%q, false) = %v, want ErrZapHTTPForbidden", u, err)
+		}
+		if err := (BackendPolicy{StrictZT: false, RequirePQ: false}).ValidateHTTPBackendURL(u); !errors.Is(err, ErrZapHTTPForbidden) {
+			t.Errorf("BackendPolicy(all false).ValidateHTTPBackendURL(%q) = %v, want ErrZapHTTPForbidden", u, err)
+		}
+	}
+
+	// Non-loopback plaintext HTTP is rejected fail-closed with ErrPlaintextHTTPForbidden.
+	plaintextRejected := []string{
 		"http://s3-http.zt:9005",
 		"http://10.0.0.19:19630",
 		"http://explorer-api-lan.lux-mainnet.svc.cluster.local:8090",
@@ -52,10 +83,13 @@ func TestValidatePQBackendURL(t *testing.T) {
 		"zt://s3-http:9005",
 		"h2c://10.0.0.19:19630",
 		"ws://s3-http.zt:9005",
-		"://bad",
-		"no-scheme.zt:9005",
 	}
-	for _, u := range rejected {
+	for _, u := range plaintextRejected {
+		if err := ValidatePQBackendURL(u, false); !errors.Is(err, ErrPlaintextHTTPForbidden) {
+			t.Errorf("ValidatePQBackendURL(%q, false) = %v, want ErrPlaintextHTTPForbidden", u, err)
+		}
+	}
+	for _, u := range []string{"://bad", "no-scheme.zt:9005"} {
 		if err := ValidatePQBackendURL(u, false); err == nil {
 			t.Errorf("ValidatePQBackendURL(%q, false) expected error, got nil", u)
 		}
@@ -63,15 +97,65 @@ func TestValidatePQBackendURL(t *testing.T) {
 
 	// denyLoopbackHTTP=true rejects even loopback plaintext HTTP.
 	for _, u := range []string{"http://127.0.0.1:8096", "http://[::1]:8096", "http://localhost:8096"} {
-		if err := ValidatePQBackendURL(u, true); err == nil {
-			t.Errorf("ValidatePQBackendURL(%q, true) expected error for denied loopback HTTP", u)
+		if err := ValidatePQBackendURL(u, true); !errors.Is(err, ErrPlaintextHTTPForbidden) {
+			t.Errorf("ValidatePQBackendURL(%q, true) = %v, want ErrPlaintextHTTPForbidden", u, err)
 		}
 	}
 	if err := ValidatePQBackendURL("zap+pq://cloud.zt:9653", true); err != nil {
 		t.Errorf("ValidatePQBackendURL(zap+pq, true) unexpected error: %v", err)
 	}
+	if err := ValidatePQBackendURL("zap+native+pq://cloud.zt:9653", true); err != nil {
+		t.Errorf("ValidatePQBackendURL(zap+native+pq, true) unexpected error: %v", err)
+	}
 	if err := ValidatePQBackendURL("https://s3.zt:9005", true); err != nil {
 		t.Errorf("ValidatePQBackendURL(https, true) unexpected error: %v", err)
+	}
+}
+
+func TestConfigFromEnvRejectsLegacyZapHTTPProtocol(t *testing.T) {
+	for _, bad := range []string{"http", "zap-http", "zaphttp", "ZAP-HTTP"} {
+		t.Run("reject_"+bad, func(t *testing.T) {
+			t.Setenv("EDGE_INGRESS_ENABLED", "true")
+			t.Setenv("INGRESS_ZAP_PROTOCOL", bad)
+			if _, err := ConfigFromEnv(nil); !errors.Is(err, ErrZapHTTPForbidden) {
+				t.Fatalf("INGRESS_ZAP_PROTOCOL=%q expected ErrZapHTTPForbidden, got %v", bad, err)
+			}
+		})
+	}
+	for _, okVal := range []string{"", "native", "NATIVE"} {
+		t.Run("allow_"+okVal, func(t *testing.T) {
+			t.Setenv("EDGE_INGRESS_ENABLED", "true")
+			t.Setenv("INGRESS_ZAP_PROTOCOL", okVal)
+			if _, err := ConfigFromEnv(nil); err != nil {
+				t.Fatalf("INGRESS_ZAP_PROTOCOL=%q unexpected error: %v", okVal, err)
+			}
+		})
+	}
+}
+
+func TestFilterDynamicConfiguration_QuarantinesZapHTTPUnconditionally(t *testing.T) {
+	conf := dynamic.Configuration{
+		HTTP: &dynamic.HTTPConfiguration{
+			Services: map[string]*dynamic.Service{
+				"legacy-zap-http": {
+					LoadBalancer: &dynamic.ServersLoadBalancer{
+						Servers: []dynamic.Server{
+							{URL: "zap-http://cloud.zt:9653"},
+							{URL: "zap+native+pq://cloud.zt:9653"},
+						},
+					},
+				},
+			},
+		},
+	}
+	// Even with StrictZT=false and RequirePQ=false, legacy ZAP-HTTP is quarantined fail-closed!
+	filtered, rejected := FilterDynamicConfiguration(conf, BackendPolicy{StrictZT: false, RequirePQ: false}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	got := filtered.HTTP.Services["legacy-zap-http"].LoadBalancer.Servers
+	if len(got) != 1 || got[0].URL != "zap+native+pq://cloud.zt:9653" {
+		t.Fatalf("servers = %+v, want [zap+native+pq://cloud.zt:9653]", got)
+	}
+	if len(rejected) != 1 || !errors.Is(rejected[0].Reason, ErrZapHTTPForbidden) {
+		t.Fatalf("rejected = %+v, want 1 ErrZapHTTPForbidden", rejected)
 	}
 }
 
