@@ -21,4 +21,10 @@ func TestParseKernelSwapDisabled(t *testing.T) {
 	if parseKernelSwapDisabled([]byte("SwapTotal: 0 kB\n"), nil) {
 		t.Fatal("expected fail-closed false when /proc/swaps is empty")
 	}
+	if !parseMeminfoSwapZero([]byte("MemTotal: 36864000 kB\nSwapTotal:             0 kB\n")) {
+		t.Fatal("expected true for CONFIG_SWAP=n (SwapTotal==0 without /proc/swaps)")
+	}
+	if parseMeminfoSwapZero([]byte("SwapTotal: 4096 kB\n")) {
+		t.Fatal("expected false when SwapTotal > 0")
+	}
 }

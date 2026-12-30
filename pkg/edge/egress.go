@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -28,13 +29,17 @@ func kernelSwapDisabled() bool {
 	}
 	swaps, err := os.ReadFile("/proc/swaps")
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			// Kernel compiled with CONFIG_SWAP=n: /proc/swaps does not exist
+			// while /proc/meminfo still reports SwapTotal: 0 kB.
+			return parseMeminfoSwapZero(meminfo)
+		}
 		return false
 	}
 	return parseKernelSwapDisabled(meminfo, swaps)
 }
 
-func parseKernelSwapDisabled(meminfo, swaps []byte) bool {
-	foundSwapTotal := false
+func parseMeminfoSwapZero(meminfo []byte) bool {
 	sc := bufio.NewScanner(bytes.NewReader(meminfo))
 	for sc.Scan() {
 		line := sc.Text()
@@ -46,13 +51,13 @@ func parseKernelSwapDisabled(meminfo, swaps []byte) bool {
 			return false
 		}
 		kb, err := strconv.ParseUint(fields[1], 10, 64)
-		if err != nil || kb != 0 {
-			return false
-		}
-		foundSwapTotal = true
-		break
+		return err == nil && kb == 0
 	}
-	if !foundSwapTotal {
+	return false
+}
+
+func parseKernelSwapDisabled(meminfo, swaps []byte) bool {
+	if !parseMeminfoSwapZero(meminfo) {
 		return false
 	}
 	lines := 0
