@@ -9,6 +9,7 @@ require (
 	github.com/go-kit/kit v0.13.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/hanzoai/egress v0.2.8-0.20261231081411-ac85b6a7ddd3
+	github.com/hanzoai/gateway/v2 v2.16.33-0.20261222101107-2d09663e0d21
 	github.com/hanzoai/ingress-parser v0.2.3
 	github.com/hanzoai/jwt v1.0.1
 	github.com/hanzozt/edge-api v0.27.7
@@ -22,9 +23,11 @@ require (
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/oauth2 v0.37.0
 	hanzo.ai/fabric v0.1.5
-	hanzo.ai/ingress v1.12.4-0.20261231143647-0f5750a4615c
+	hanzo.ai/ingress v1.12.4-0.20261231160721-075e04306a0b
 	hanzo.ai/status v1.1.32-0.20261229154401-4156a4ec222f
 	lux.network/crypto v1.20.18
+	lux.network/zap v1.2.15-0.20261227074439-9babd1952550
+	zap-proto.io/go v1.9.10
 )
 
 require (
@@ -204,7 +207,6 @@ require (
 	github.com/gtank/ristretto255 v0.2.0 // indirect
 	github.com/hanzoai/dashscopego v0.6.0 // indirect
 	github.com/hanzoai/egress/spend v0.1.0 // indirect
-	github.com/hanzoai/gateway/v2 v2.16.33-0.20261222101107-2d09663e0d21 // indirect
 	github.com/hanzoai/go-openai v1.41.0 // indirect
 	github.com/hanzoai/go-openrouter v1.0.0 // indirect
 	github.com/hanzoai/yaegi v0.16.2 // indirect
@@ -500,7 +502,6 @@ require (
 	lux.network/threshold v1.12.19 // indirect
 	lux.network/tls v1.1.3 // indirect
 	lux.network/trace v1.4.1 // indirect
-	lux.network/zap v1.2.15-0.20261227074439-9babd1952550 // indirect
 	lux.network/zapdb v1.10.10 // indirect
 	modernc.org/libc v1.72.3 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
@@ -516,7 +517,6 @@ require (
 	sigs.k8s.io/structured-merge-diff/v6 v6.3.2 // indirect
 	sigs.k8s.io/yaml v1.6.0 // indirect
 	zap-proto.io/fiber/v3 v3.4.2 // indirect
-	zap-proto.io/go v1.9.10 // indirect
 	zap-proto.io/http v0.3.14 // indirect
 	zap-proto.io/mcp v1.0.7 // indirect
 	zap-proto.io/zip v1.37.51 // indirect
