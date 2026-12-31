@@ -7,7 +7,16 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 )
+
+// DefaultDrainDelay is the default duration hanzo-edge continues serving
+// in-flight HTTP, ZAP, and ZT connections after SIGTERM/SIGINT flips readiness
+// to 503 and disables keep-alives.
+const DefaultDrainDelay = 15 * time.Second
+
+// EnvDrainDelay overrides DefaultDrainDelay via a Go duration string (e.g. "15s", "0s").
+const EnvDrainDelay = "EDGE_DRAIN_DELAY"
 
 // Config controls which orthogonal Hanzo edge planes run inside hanzo-edge.
 type Config struct {
@@ -52,10 +61,19 @@ type Config struct {
 	// CurveP384) and non-P256 classical certificates (HANZO_ALLOW_LEGACY_CRYPTO=true).
 	// NIST P-256 remains strictly banned unconditionally.
 	AllowLegacyCrypto bool
+
+	// DrainDelay is the graceful drain window held after SIGTERM/SIGINT flips
+	// readiness to 503 before canceling serving planes. Defaults to
+	// DefaultDrainDelay (15s) via ConfigFromEnv; zero disables extra wait.
+	DrainDelay time.Duration
 }
 
 // ConfigFromEnv builds an edge Config from environment variables and CLI args.
 func ConfigFromEnv(args []string) (Config, error) {
+	drainDelay, err := drainDelayFromEnv()
+	if err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
 		IngressEnabled:    envBool("EDGE_INGRESS_ENABLED", hasConfigFlag(args) || os.Getenv("EDGE_INGRESS_CONFIG") != ""),
 		IngressArgs:       args,
@@ -70,6 +88,7 @@ func ConfigFromEnv(args []string) (Config, error) {
 		DenyLoopbackHTTP:  denyLoopbackHTTPFromEnv(),
 		AllowHybridCrypto: allowHybridCryptoFromEnv(),
 		AllowLegacyCrypto: allowLegacyCryptoFromEnv(),
+		DrainDelay:        drainDelay,
 	}
 	if !hasConfigFlag(cfg.IngressArgs) && os.Getenv("EDGE_INGRESS_CONFIG") != "" {
 		cfg.IngressArgs = append([]string{"--configFile=" + os.Getenv("EDGE_INGRESS_CONFIG")}, cfg.IngressArgs...)
@@ -101,7 +120,25 @@ func (c Config) Validate() error {
 			return fmt.Errorf("ZT_HOME is required when zt plane is enabled")
 		}
 	}
+	if c.DrainDelay < 0 {
+		return fmt.Errorf("%s must not be negative: %v", EnvDrainDelay, c.DrainDelay)
+	}
 	return nil
+}
+
+func drainDelayFromEnv() (time.Duration, error) {
+	raw := strings.TrimSpace(os.Getenv(EnvDrainDelay))
+	if raw == "" {
+		return DefaultDrainDelay, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s %q: %w", EnvDrainDelay, raw, err)
+	}
+	if d < 0 {
+		return 0, fmt.Errorf("%s must not be negative: %v", EnvDrainDelay, d)
+	}
+	return d, nil
 }
 
 func envBool(key string, fallback bool) bool {

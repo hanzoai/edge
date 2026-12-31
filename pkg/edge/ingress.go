@@ -3,6 +3,7 @@ package edge
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -45,6 +46,12 @@ import (
 	"hanzo.ai/ingress/pkg/version"
 )
 
+func init() {
+	if tr, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr.Proxy = http.ProxyFromEnvironment
+	}
+}
+
 // RunIngress embeds hanzo.ai/ingress directly in-process using its exported
 // static/dynamic config, Pure-PQ TLS 1.3, hanzo.ai/fabric (*.zt) dialer,
 // QuasarHA, ZAP, staticFiles, and goVanity engines with zero duplicated proxy logic.
@@ -56,7 +63,7 @@ func RunIngress(ctx context.Context, args []string, logger *slog.Logger) error {
 		AllowHybridCrypto: allowHybridCryptoFromEnv(),
 		AllowLegacyCrypto: allowLegacyCryptoFromEnv(),
 	}
-	return runIngress(ctx, args, logger, configuredWeb(Config{IngressEnabled: true}), policy)
+	return runIngress(ctx, args, logger, configuredWeb(Config{IngressEnabled: true}), NewReadinessGate(false), policy)
 }
 
 // RejectedBackend records a dynamic ingress backend quarantined fail-closed by
@@ -219,7 +226,7 @@ func FilterDynamicConfiguration(conf dynamic.Configuration, policy BackendPolicy
 	return *cp, rejected
 }
 
-func runIngress(ctx context.Context, args []string, logger *slog.Logger, web *drain.Web, policy BackendPolicy) error {
+func runIngress(ctx context.Context, args []string, logger *slog.Logger, web *drain.Web, gate *ReadinessGate, policy BackendPolicy) error {
 	tConfig := ingresscmd.NewIngressConfiguration()
 	loaders := []cli.ResourceLoader{
 		&tcli.DeprecationLoader{},
@@ -235,7 +242,7 @@ func runIngress(ctx context.Context, args []string, logger *slog.Logger, web *dr
 		Configuration: tConfig,
 		Resources:     loaders,
 		Run: func(_ []string) error {
-			runErr = runIngressServer(ctx, &tConfig.Configuration, logger, web, policy)
+			runErr = runIngressServer(ctx, &tConfig.Configuration, logger, web, gate, policy)
 			return runErr
 		},
 	}
@@ -251,10 +258,12 @@ func runIngress(ctx context.Context, args []string, logger *slog.Logger, web *dr
 	return runErr
 }
 
-func runIngressServer(ctx context.Context, cfg *static.Configuration, logger *slog.Logger, web *drain.Web, policy BackendPolicy) error {
+func runIngressServer(ctx context.Context, cfg *static.Configuration, logger *slog.Logger, web *drain.Web, gate *ReadinessGate, policy BackendPolicy) error {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	setupIngressLogger(cfg)
 	propagateIngressPQEnv(policy)
-	http.DefaultTransport.(*http.Transport).Proxy = http.ProxyFromEnvironment
 
 	cfg.SetEffectiveConfiguration()
 	if err := cfg.ValidateConfiguration(); err != nil {
@@ -262,16 +271,30 @@ func runIngressServer(ctx context.Context, cfg *static.Configuration, logger *sl
 	}
 
 	if web != nil {
-		if cfg.EntryPoints["web"] == nil {
+		explicitVal, explicitSet := envBoolState("EDGE_WEB_DRAIN_ENABLED")
+		if cfg.EntryPoints["web"] == nil && explicitSet && explicitVal {
 			return fmt.Errorf("EDGE_WEB_DRAIN_ENABLED requires the web entrypoint")
 		}
 		control, err := web.Listen()
 		if err != nil {
-			return fmt.Errorf("starting web drain control: %w", err)
+			if errors.Is(err, drain.ErrUnsupported) {
+				logger.Debug("linux abstract preStop control socket unavailable on this platform; using in-process SIGTERM drain")
+			} else if explicitSet && explicitVal {
+				return fmt.Errorf("starting web drain control: %w", err)
+			} else {
+				logger.Warn("web drain control socket unavailable; continuing with SIGTERM drain", "error", err)
+			}
+		} else {
+			defer control.Close()
 		}
-		defer control.Close()
 	}
-	svr, err := buildIngressServer(ctx, cfg, web, policy, logger)
+	if gate != nil {
+		gate.SetRequireDynamicRoutes(hasDynamicProviders(cfg))
+		if cfg.Ping != nil {
+			gate.AttachPing(cfg.Ping)
+		}
+	}
+	svr, err := buildIngressServer(ctx, cfg, web, gate, policy, logger)
 	if err != nil {
 		return err
 	}
@@ -286,6 +309,9 @@ func runIngressServer(ctx context.Context, cfg *static.Configuration, logger *sl
 		if web != nil {
 			web.OnDrain(cfg.Ping.MarkDraining)
 		}
+	}
+	if web != nil && gate != nil {
+		web.OnDrain(gate.MarkDraining)
 	}
 
 	logger.Info("ingress plane started",
@@ -318,7 +344,7 @@ func setupIngressLogger(cfg *static.Configuration) {
 	zerolog.DefaultContextLogger = &log.Logger
 }
 
-func buildIngressServer(ctx context.Context, cfg *static.Configuration, web *drain.Web, policy BackendPolicy, logger *slog.Logger) (*server.Server, error) {
+func buildIngressServer(ctx context.Context, cfg *static.Configuration, web *drain.Web, gate *ReadinessGate, policy BackendPolicy, logger *slog.Logger) (*server.Server, error) {
 	providerAggregator := aggregator.NewProviderAggregator(*cfg.Providers)
 	routinesPool := safe.NewPool(ctx)
 
@@ -425,15 +451,31 @@ func buildIngressServer(ctx context.Context, cfg *static.Configuration, web *dra
 		}
 		rtConf := runtime.NewConfig(filtered)
 		routers, udpRouters := routerFactory.CreateRouters(rtConf)
-		if rt := routers["web"]; web != nil && rt != nil {
+		pingEP := ""
+		if cfg.Ping != nil {
+			pingEP = cfg.Ping.EntryPoint
+		}
+		for epName, rt := range routers {
+			if rt == nil {
+				continue
+			}
 			h := rt.GetHTTPHandler()
 			if h == nil {
 				h = http.NotFoundHandler()
 			}
-			rt.SetHTTPHandler(web.Wrap(h))
+			if gate != nil && (epName == pingEP || epName == "web") {
+				h = gate.WrapProbeHandler(h)
+			}
+			if web != nil && (epName == "web" || cfg.EntryPoints["web"] == nil) {
+				h = web.Wrap(h)
+			}
+			rt.SetHTTPHandler(h)
 		}
 		epsTCP.Switch(routers)
 		epsUDP.Switch(udpRouters)
+		if gate != nil {
+			gate.MarkRoutesSwitched(filtered)
+		}
 	})
 	if metricsRegistry.IsEpEnabled() || metricsRegistry.IsRouterEnabled() || metricsRegistry.IsSvcEnabled() {
 		eps := slices.Collect(maps.Keys(epsTCP))

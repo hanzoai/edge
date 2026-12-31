@@ -2,12 +2,7 @@
 
 package drain
 
-import (
-	"errors"
-	"io"
-)
+import "io"
 
-var errUnsupported = errors.New("edge preStop requires Linux pod namespaces")
-
-func (*Web) Listen() (io.Closer, error) { return nil, errUnsupported }
-func PreStop() error                    { return errUnsupported }
+func (*Web) Listen() (io.Closer, error) { return nil, ErrUnsupported }
+func PreStop() error                    { return ErrUnsupported }

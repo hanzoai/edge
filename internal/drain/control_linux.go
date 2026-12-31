@@ -72,8 +72,10 @@ func (w *Web) serve(c *net.UnixConn) {
 	_, _ = c.Write([]byte("OK"))
 }
 
-// PreStop keeps the original propagation window even if the hook fails.
-func PreStop() error { return preStop(address, 15*time.Second) }
+// PreStop flips readiness to 503, retires HTTP/1 keep-alives, signals the
+// embedded ZT router to migrate SDK peers, and holds the propagation window
+// (default 20s) even if the control exchange fails.
+func PreStop() error { return preStop(address, preStopHold()) }
 
 func preStop(addr string, hold time.Duration) error {
 	until := time.Now().Add(hold)

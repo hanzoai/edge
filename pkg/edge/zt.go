@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/hanzozt/transport/v2"
 	"github.com/hanzozt/transport/v2/dtls"
@@ -20,13 +21,29 @@ import (
 	"github.com/hanzozt/zt/v2/common/build"
 	ztversion "github.com/hanzozt/zt/v2/common/version"
 	"github.com/hanzozt/zt/v2/controller/quasarha"
+	ztrouter "github.com/hanzozt/zt/v2/router"
+	"github.com/hanzozt/zt/v2/router/env"
 	ztrun "github.com/hanzozt/zt/v2/zt/run"
 	"github.com/michaelquigley/pfxlog"
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 )
 
-var initZTOnce sync.Once
+var (
+	initZTOnce      sync.Once
+	activeZTTracker atomic.Pointer[ZTRouterTracker]
+)
+
+type ztRouterLifecycleHook struct{}
+
+func (ztRouterLifecycleHook) OnLifecycleEvent(event ztrouter.LifecycleEvent, r *ztrouter.Router, _ *env.Config) {
+	if event != ztrouter.LifecycleEventStart || r == nil {
+		return
+	}
+	if tracker := activeZTTracker.Load(); tracker != nil {
+		tracker.SetRouter(r)
+	}
+}
 
 func initZTRuntime() {
 	initZTOnce.Do(func() {
@@ -44,6 +61,7 @@ func initZTRuntime() {
 		transport.AddAddressParser(wss.AddressParser{})
 
 		build.InitBuildInfo(ztversion.GetCmdBuildInfo())
+		ztrouter.GlobalLifecycleNotifier.AddListener(ztRouterLifecycleHook{})
 	})
 }
 
@@ -52,10 +70,10 @@ func initZTRuntime() {
 // native hanzod Quasar HA active-standby controller via HA_ENDPOINTS), with
 // zero duplicated ZT code.
 func RunZT(ctx context.Context, logger *slog.Logger) error {
-	return runZT(ctx, logger, nil)
+	return runZT(ctx, logger, nil, nil)
 }
 
-func runZT(ctx context.Context, logger *slog.Logger, sdkDrain <-chan struct{}) error {
+func runZT(ctx context.Context, logger *slog.Logger, sdkDrain <-chan struct{}, tracker *ZTRouterTracker) error {
 	initZTRuntime()
 	if logger == nil {
 		logger = slog.Default()
@@ -64,6 +82,14 @@ func runZT(ctx context.Context, logger *slog.Logger, sdkDrain <-chan struct{}) e
 	ztHome := strings.TrimSpace(os.Getenv("ZT_HOME"))
 	if ztHome == "" {
 		return fmt.Errorf("ZT_HOME is required when zt plane is enabled")
+	}
+
+	if tracker != nil {
+		activeZTTracker.Store(tracker)
+		defer func() {
+			tracker.ClearRouter()
+			activeZTTracker.CompareAndSwap(tracker, nil)
+		}()
 	}
 
 	logger.Info("zt plane starting",

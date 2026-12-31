@@ -22,7 +22,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/oauth2 v0.37.0
 	hanzo.ai/fabric v0.1.5
-	hanzo.ai/ingress v1.12.1-0.20261231094450-80d175f67ac2
+	hanzo.ai/ingress v1.12.4-0.20261231143647-0f5750a4615c
 	hanzo.ai/status v1.1.32-0.20261229154401-4156a4ec222f
 	lux.network/crypto v1.20.18
 )
