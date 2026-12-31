@@ -8,7 +8,7 @@ require (
 	github.com/go-acme/lego/v4 v4.32.0
 	github.com/go-kit/kit v0.13.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
-	github.com/hanzoai/egress v0.2.8-0.20261231074640-1994f411ad5f
+	github.com/hanzoai/egress v0.2.8-0.20261231081411-ac85b6a7ddd3
 	github.com/hanzoai/ingress-parser v0.2.3
 	github.com/hanzoai/jwt v1.0.1
 	github.com/hanzozt/edge-api v0.27.7
@@ -22,7 +22,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/oauth2 v0.37.0
 	hanzo.ai/fabric v0.1.5
-	hanzo.ai/ingress v1.12.1-0.20261231074823-ea40cda47f88
+	hanzo.ai/ingress v1.12.1-0.20261231081445-915a08985570
 	hanzo.ai/status v1.1.32-0.20261229154401-4156a4ec222f
 	lux.network/crypto v1.20.18
 )
