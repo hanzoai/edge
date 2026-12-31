@@ -8,7 +8,7 @@ require (
 	github.com/go-acme/lego/v4 v4.32.0
 	github.com/go-kit/kit v0.13.0
 	github.com/golang-jwt/jwt/v5 v5.3.1
-	github.com/hanzoai/egress v0.2.7
+	github.com/hanzoai/egress v0.2.8-0.20261231061127-137b5e69261f
 	github.com/hanzoai/ingress-parser v0.2.3
 	github.com/hanzoai/jwt v1.0.1
 	github.com/hanzozt/edge-api v0.27.7
