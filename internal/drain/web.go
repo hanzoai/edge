@@ -15,6 +15,9 @@ type Web struct {
 	sdkDrain  chan struct{}
 	server    atomic.Pointer[http.Server]
 	draining  atomic.Bool
+
+	mu      sync.Mutex
+	onDrain []func()
 }
 
 // NewWeb creates a single preStop lifetime shared by the configured planes.
@@ -49,9 +52,33 @@ func (w *Web) Wrap(next http.Handler) http.Handler {
 	})
 }
 
+// OnDrain registers fn to run once when draining begins, or immediately if
+// draining has already started.
+func (w *Web) OnDrain(fn func()) {
+	if w == nil || fn == nil {
+		return
+	}
+	w.mu.Lock()
+	already := w.draining.Load()
+	if !already {
+		w.onDrain = append(w.onDrain, fn)
+	}
+	w.mu.Unlock()
+	if already {
+		fn()
+	}
+}
+
 func (w *Web) begin() {
 	w.beginOnce.Do(func() {
+		w.mu.Lock()
 		w.draining.Store(true)
+		hooks := w.onDrain
+		w.onDrain = nil
+		w.mu.Unlock()
+		for _, fn := range hooks {
+			fn()
+		}
 		// A concurrent first request either publishes the server before this
 		// load or observes draining after publishing it.
 		if srv := w.server.Load(); srv != nil {

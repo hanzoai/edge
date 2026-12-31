@@ -30,6 +30,7 @@ import (
 	"hanzo.ai/ingress/pkg/observability/metrics"
 	"hanzo.ai/ingress/pkg/observability/tracing"
 	otypes "hanzo.ai/ingress/pkg/observability/types"
+	"hanzo.ai/ingress/pkg/ping"
 	"hanzo.ai/ingress/pkg/provider/acme"
 	"hanzo.ai/ingress/pkg/provider/aggregator"
 	"hanzo.ai/ingress/pkg/provider/builtins"
@@ -271,6 +272,15 @@ func runIngressServer(ctx context.Context, cfg *static.Configuration, logger *sl
 	}
 	if cfg.Ping != nil {
 		cfg.Ping.WithContext(ctx)
+		if cfg.Ping.RegisterZTCtrlFromEnv() {
+			logger.Info("registered ZT controller readiness check for /readyz",
+				"check", ping.ZTCtrlCheckName,
+				"env", ping.EnvZTCtrlReadyURL,
+			)
+		}
+		if web != nil {
+			web.OnDrain(cfg.Ping.MarkDraining)
+		}
 	}
 
 	logger.Info("ingress plane started",

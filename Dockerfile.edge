@@ -17,7 +17,11 @@ ENV GOENV=off GOWORK=off GOPROXY=off GONOPROXY=none GOAUTH=off CGO_ENABLED=0
 COPY scripts/download-modules.sh scripts/
 COPY go.mod go.sum ./
 COPY internal/ ./internal/
-RUN --mount=type=cache,id=edge-gomod,target=/go/pkg/mod sh scripts/download-modules.sh
+RUN --mount=type=cache,id=edge-gomod,target=/go/pkg/mod \
+    --mount=type=secret,id=GIT_AUTH_TOKEN \
+    --mount=type=secret,id=package_token \
+    --mount=type=secret,id=gh_token \
+    sh scripts/download-modules.sh
 COPY cmd/ ./cmd/
 COPY pkg/ ./pkg/
 RUN --mount=type=cache,id=edge-gomod,target=/go/pkg/mod \

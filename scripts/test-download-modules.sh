@@ -29,16 +29,16 @@ pins=${3#-modfile=}
 test -f "$pins"
 printf '%s\n' "$2" >>calls
 case "$GOPROXY:$2" in
-    https://pkg.hanzo.ai/v1/packages/hanzoai/go:download)
-        test "$GONOPROXY" = none && test "$GOVCS" = '*:off' || exit 1
+    'https://pkg.hanzo.ai/v1/packages/hanzoai/go|direct:download')
+        test "$GONOPROXY" = none && test "$GOVCS" = 'hanzo.ai/ingress:git,*:off' || exit 1
         shift 3
         test "$*" = 'hanzo.ai/status@v1.0.0 zap-proto.io/go@v1.0.0'
         if test -f mutate; then echo changed >>"${pins%.mod}.sum"; fi
         ;;
     https://proxy.golang.org:download)
         test "$GONOPROXY" = "$GONOSUMDB"
-        test "$GOVCS" = "github.com/hanzoai:git,github.com/hanzozt:git,*:off"
-        test "$GONOPROXY" = "hanzo.ai/*,zap-proto.io/*,github.com/hanzoai/*,github.com/hanzozt/*,github.com/hanzo-inc/*,github.com/hanzo-ds/*"
+        test "$GOVCS" = "github.com/hanzoai:git,github.com/hanzozt:git,github.com/hanzokv:git,*:off"
+        test "$GONOPROXY" = "hanzo.ai/*,zap-proto.io/*,github.com/hanzoai/*,github.com/hanzozt/*,github.com/hanzokv/*,github.com/hanzo-inc/*,github.com/hanzo-ds/*"
         test "$#" = 3
         ;;
     off:verify) test "$GONOPROXY" = none ;;

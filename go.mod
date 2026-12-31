@@ -22,7 +22,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/oauth2 v0.37.0
 	hanzo.ai/fabric v0.1.5
-	hanzo.ai/ingress v1.10.36-0.20261229145702-b892e684d74b
+	hanzo.ai/ingress v1.12.1-0.20261231045808-2173ef326892
 	hanzo.ai/status v1.1.32-0.20261229154401-4156a4ec222f
 	lux.network/crypto v1.20.18
 )
@@ -208,7 +208,7 @@ require (
 	github.com/hanzoai/go-openai v1.41.0 // indirect
 	github.com/hanzoai/go-openrouter v1.0.0 // indirect
 	github.com/hanzoai/yaegi v0.16.2 // indirect
-	github.com/hanzokv/go/v9 v9.22.1 // indirect
+	github.com/hanzokv/go/v9 v9.23.0 // indirect
 	github.com/hanzos3/crc64nvme v1.1.2 // indirect
 	github.com/hanzos3/go v1.0.2 // indirect
 	github.com/hanzos3/md5-simd v1.1.3 // indirect
