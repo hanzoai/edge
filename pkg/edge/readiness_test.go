@@ -89,7 +89,10 @@ func TestTrueStartupReadinessAndDraining_Race(t *testing.T) {
 	defer srv.Close()
 	client := &http.Client{Timeout: 3 * time.Second}
 
-	// 1. Cold start: /healthz and /livez MUST be 200; /readyz and /ping MUST be 503.
+	// 1. Cold start: /ping, /healthz, /livez MUST be 200 (pure liveness); ONLY /readyz MUST be 503.
+	if code, _ := probeStatus(t, client, srv.URL+"/ping"); code != http.StatusOK {
+		t.Fatalf("cold-start /ping = %d, want 200 (pure liveness)", code)
+	}
 	if code, _ := probeStatus(t, client, srv.URL+"/healthz"); code != http.StatusOK {
 		t.Fatalf("cold-start /healthz = %d, want 200", code)
 	}
@@ -106,9 +109,6 @@ func TestTrueStartupReadinessAndDraining_Race(t *testing.T) {
 	}
 	if rr.Checks[RoutesReadyCheckName].Status != "unready" || rr.Checks[ping.ZTRouterCheckName].Status != "unready" {
 		t.Fatalf("expected both ingress_routes and zt_router unready at cold start, got %+v", rr.Checks)
-	}
-	if code, _ := probeStatus(t, client, srv.URL+"/ping"); code != http.StatusServiceUnavailable {
-		t.Fatalf("cold-start /ping = %d, want 503", code)
 	}
 
 	// 2. Internal-only config switch must NOT satisfy requireDynamic=true.
@@ -141,8 +141,8 @@ func TestTrueStartupReadinessAndDraining_Race(t *testing.T) {
 	if rr.Checks[RoutesReadyCheckName].Status != "ready" || rr.Checks[ping.ZTRouterCheckName].Status != "unready" {
 		t.Fatalf("expected ingress_routes=ready and zt_router=unready, got %+v", rr.Checks)
 	}
-	if code, _ := probeStatus(t, client, srv.URL+"/ping"); code != http.StatusServiceUnavailable {
-		t.Fatalf("routes loaded without ZT router: /ping = %d, want 503", code)
+	if code, _ := probeStatus(t, client, srv.URL+"/ping"); code != http.StatusOK {
+		t.Fatalf("routes loaded without ZT router: /ping = %d, want 200 (pure liveness)", code)
 	}
 
 	// 4. Attach embedded ZT router and step through forwarder -> listeners -> controller -> links.
@@ -225,7 +225,7 @@ func TestTrueStartupReadinessAndDraining_Race(t *testing.T) {
 	// Trigger drain (as edge-prestop or SIGTERM does).
 	web.Begin()
 
-	// Immediately verify /readyz and /ping are 503 while /healthz remains 200 and SDKDrain closed.
+	// Immediately verify /readyz is 503 while /ping, /healthz, /livez remain 200 and SDKDrain closed.
 	select {
 	case <-web.SDKDrain():
 	default:
@@ -234,11 +234,14 @@ func TestTrueStartupReadinessAndDraining_Race(t *testing.T) {
 	if code, body := probeStatus(t, client, srv.URL+"/readyz"); code != http.StatusServiceUnavailable {
 		t.Fatalf("draining /readyz = %d (%s), want 503", code, body)
 	}
-	if code, _ := probeStatus(t, client, srv.URL+"/ping"); code != http.StatusServiceUnavailable {
-		t.Fatalf("draining /ping = %d, want 503", code)
+	if code, _ := probeStatus(t, client, srv.URL+"/ping"); code != http.StatusOK {
+		t.Fatalf("draining /ping = %d, want 200 (pure liveness)", code)
 	}
 	if code, _ := probeStatus(t, client, srv.URL+"/healthz"); code != http.StatusOK {
 		t.Fatalf("draining /healthz = %d, want 200", code)
+	}
+	if code, _ := probeStatus(t, client, srv.URL+"/livez"); code != http.StatusOK {
+		t.Fatalf("draining /livez = %d, want 200", code)
 	}
 
 	// Release the in-flight request and prove it finishes cleanly during drain.
@@ -252,7 +255,7 @@ func TestTrueStartupReadinessAndDraining_Race(t *testing.T) {
 }
 
 func TestRunDrainBeforeKill_ServesInFlightDuringDrainWindow(t *testing.T) {
-	// Real backend serving both fast and slow requests.
+	// Real backend serving both fast, probe-named customer paths, and slow requests.
 	slowStarted := make(chan struct{})
 	slowRelease := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
@@ -261,17 +264,24 @@ func TestRunDrainBeforeKill_ServesInFlightDuringDrainWindow(t *testing.T) {
 			<-slowRelease
 		}
 		rw.WriteHeader(http.StatusOK)
-		_, _ = rw.Write([]byte("backend-ok"))
+		_, _ = rw.Write([]byte("backend-ok:" + req.URL.Path))
 	}))
 	defer upstream.Close()
 
-	// Allocate ephemeral port for ingress web entrypoint.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	// Allocate separate ephemeral ports for public web entrypoint and dedicated ping entrypoint.
+	webLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatalf("allocating port: %v", err)
+		t.Fatalf("allocating web port: %v", err)
 	}
-	webAddr := ln.Addr().String()
-	_ = ln.Close()
+	webAddr := webLn.Addr().String()
+	_ = webLn.Close()
+
+	pingLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("allocating ping port: %v", err)
+	}
+	pingAddr := pingLn.Addr().String()
+	_ = pingLn.Close()
 
 	dir := t.TempDir()
 	dynPath := filepath.Join(dir, "dynamic.yaml")
@@ -295,15 +305,17 @@ func TestRunDrainBeforeKill_ServesInFlightDuringDrainWindow(t *testing.T) {
 	staticYAML := fmt.Sprintf(`entryPoints:
   web:
     address: %q
+  ping:
+    address: %q
 ping:
-  entryPoint: web
+  entryPoint: ping
 providers:
   file:
     filename: %q
     watch: false
 log:
   level: ERROR
-`, webAddr, dynPath)
+`, webAddr, pingAddr, dynPath)
 	if err := os.WriteFile(staticPath, []byte(staticYAML), 0o600); err != nil {
 		t.Fatalf("write ingress.yaml: %v", err)
 	}
@@ -327,12 +339,13 @@ log:
 	tr := &http.Transport{}
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Timeout: 3 * time.Second, Transport: tr}
-	baseURL := "http://" + webAddr
+	webURL := "http://" + webAddr
+	pingURL := "http://" + pingAddr
 
-	// Wait until /readyz AND /ping both return 200 (dynamic routes loaded & switched).
+	// Wait until /readyz on dedicated ping entrypoint returns 200 (dynamic routes switched).
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		resp, err := client.Get(baseURL + "/readyz")
+		resp, err := client.Get(pingURL + "/readyz")
 		if err == nil && resp.StatusCode == http.StatusOK {
 			_ = resp.Body.Close()
 			break
@@ -341,25 +354,31 @@ log:
 			_ = resp.Body.Close()
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for live ingress /readyz=200 on %s", baseURL)
+			t.Fatalf("timed out waiting for live ingress /readyz=200 on %s", pingURL)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	if code, _ := probeStatus(t, client, baseURL+"/ping"); code != http.StatusOK {
-		t.Fatalf("live /ping = %d, want 200", code)
+	// Dedicated ping entrypoint serves liveness + readiness probes.
+	if code, _ := probeStatus(t, client, pingURL+"/ping"); code != http.StatusOK {
+		t.Fatalf("live ping /ping = %d, want 200", code)
 	}
-	if code, _ := probeStatus(t, client, baseURL+"/healthz"); code != http.StatusOK {
-		t.Fatalf("live /healthz = %d, want 200", code)
+	if code, _ := probeStatus(t, client, pingURL+"/healthz"); code != http.StatusOK {
+		t.Fatalf("live ping /healthz = %d, want 200", code)
 	}
-	if code, body := probeStatus(t, client, baseURL+"/ok"); code != http.StatusOK || string(body) != "backend-ok" {
-		t.Fatalf("live proxied /ok = %d %q, want 200 backend-ok", code, body)
+
+	// Public web entrypoint MUST NOT hijack customer /readyz, /healthz, /livez, or /ping paths!
+	for _, customerPath := range []string{"/ok", "/readyz", "/healthz", "/livez", "/ping"} {
+		want := "backend-ok:" + customerPath
+		if code, body := probeStatus(t, client, webURL+customerPath); code != http.StatusOK || string(body) != want {
+			t.Fatalf("public web %s = %d %q, want 200 %q (must pass through untouched to backend)", customerPath, code, body, want)
+		}
 	}
 
 	// Start an in-flight proxied request BEFORE triggering SIGTERM (cancel).
 	inflightErr := make(chan error, 1)
 	go func() {
-		resp, err := client.Get(baseURL + "/inflight")
+		resp, err := client.Get(webURL + "/inflight")
 		if err != nil {
 			inflightErr <- err
 			return
@@ -370,7 +389,7 @@ log:
 			inflightErr <- err
 			return
 		}
-		if resp.StatusCode != http.StatusOK || string(b) != "backend-ok" {
+		if resp.StatusCode != http.StatusOK || string(b) != "backend-ok:/inflight" {
 			inflightErr <- fmt.Errorf("in-flight status=%d body=%q", resp.StatusCode, b)
 			return
 		}
@@ -382,26 +401,31 @@ log:
 	sigAt := time.Now()
 	cancel()
 
-	// Readiness (/readyz + /ping) MUST flip to 503 immediately while /healthz stays 200.
+	// ONLY /readyz on ping entrypoint MUST flip to 503 immediately while /ping & /healthz stay 200!
 	readyFlipDeadline := time.Now().Add(200 * time.Millisecond)
 	for {
-		c1, _ := probeStatus(t, client, baseURL+"/readyz")
-		c2, _ := probeStatus(t, client, baseURL+"/ping")
-		if c1 == http.StatusServiceUnavailable && c2 == http.StatusServiceUnavailable {
+		cReady, _ := probeStatus(t, client, pingURL+"/readyz")
+		if cReady == http.StatusServiceUnavailable {
 			break
 		}
 		if time.Now().After(readyFlipDeadline) {
-			t.Fatalf("readiness did not flip to 503 promptly on SIGTERM: /readyz=%d /ping=%d", c1, c2)
+			t.Fatalf("/readyz did not flip to 503 promptly on SIGTERM: got %d", cReady)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if code, _ := probeStatus(t, client, baseURL+"/healthz"); code != http.StatusOK {
-		t.Fatalf("draining /healthz = %d, want 200", code)
+	if code, _ := probeStatus(t, client, pingURL+"/ping"); code != http.StatusOK {
+		t.Fatalf("draining ping /ping = %d, want 200 (pure liveness)", code)
+	}
+	if code, _ := probeStatus(t, client, pingURL+"/healthz"); code != http.StatusOK {
+		t.Fatalf("draining ping /healthz = %d, want 200", code)
 	}
 
-	// Requests arriving during DrainDelay MUST still succeed cleanly.
-	if code, body := probeStatus(t, client, baseURL+"/during-drain"); code != http.StatusOK || string(body) != "backend-ok" {
+	// Requests arriving on public web during DrainDelay MUST still succeed cleanly (including customer /readyz!).
+	if code, body := probeStatus(t, client, webURL+"/during-drain"); code != http.StatusOK || string(body) != "backend-ok:/during-drain" {
 		t.Fatalf("request during drain window failed: %d %q", code, body)
+	}
+	if code, body := probeStatus(t, client, webURL+"/readyz"); code != http.StatusOK || string(body) != "backend-ok:/readyz" {
+		t.Fatalf("public web /readyz during drain = %d %q, want 200 backend-ok:/readyz (must not be hijacked)", code, body)
 	}
 
 	// Release the in-flight request mid-drain and verify zero drop.

@@ -275,8 +275,8 @@ func (g *ReadinessGate) AttachPing(p *ping.Handler) {
 	}
 }
 
-// MarkDraining immediately flips /readyz and /ping to 503 Service Unavailable
-// while leaving /healthz and /livez returning 200 OK.
+// MarkDraining immediately flips /readyz to 503 Service Unavailable while
+// leaving /ping, /healthz, and /livez returning 200 OK (pure liveness).
 func (g *ReadinessGate) MarkDraining() {
 	if g == nil {
 		return
@@ -298,12 +298,13 @@ func (g *ReadinessGate) IsDraining() bool {
 	return g.draining.Load()
 }
 
-// WrapProbeHandler wraps an entrypoint HTTP handler so:
-//   - /healthz and /livez are pure liveness probes (always 200 OK while alive,
-//     even during startup warmup or graceful drain);
-//   - /readyz serves deep JSON readiness from ping.Handler.ServeReadyz;
-//   - /ping is readiness-gated (503 until dynamic routes + embedded ZT router
-//     are ready, and immediately 503 on drain/SIGTERM).
+// WrapProbeHandler wraps the dedicated ping entrypoint HTTP handler so:
+//   - /ping, /healthz, and /livez are pure liveness probes (always 200 OK while
+//     the process is alive, even during cold start, ZT flap, or graceful drain,
+//     so kubelet livenessProbes never kill-loop a warming or draining pod);
+//   - /readyz serves deep JSON readiness from ping.Handler.ServeReadyz (503
+//     until dynamic ingress routes + embedded ZT router are ready, and
+//     immediately 503 on drain/SIGTERM).
 func (g *ReadinessGate) WrapProbeHandler(next http.Handler) http.Handler {
 	if g == nil {
 		return next
@@ -311,7 +312,7 @@ func (g *ReadinessGate) WrapProbeHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 		if req != nil && req.URL != nil {
 			switch req.URL.Path {
-			case "/healthz", "/livez":
+			case "/ping", "/healthz", "/livez":
 				rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 				rw.Header().Set("Cache-Control", "no-store")
 				rw.WriteHeader(http.StatusOK)
@@ -326,28 +327,6 @@ func (g *ReadinessGate) WrapProbeHandler(next http.Handler) http.Handler {
 					return
 				}
 				g.serveFallbackReadyz(rw, req)
-				return
-
-			case "/ping":
-				if g.draining.Load() {
-					writePingStatus(rw, req, http.StatusServiceUnavailable)
-					return
-				}
-				if p := g.ping.Load(); p != nil {
-					rec := statusOnlyRecorder{header: make(http.Header)}
-					p.ServeReadyz(&rec, req)
-					if rec.status == http.StatusOK && !g.draining.Load() {
-						writePingStatus(rw, req, http.StatusOK)
-					} else {
-						writePingStatus(rw, req, http.StatusServiceUnavailable)
-					}
-					return
-				}
-				if err := g.checkLocal(req.Context()); err != nil {
-					writePingStatus(rw, req, http.StatusServiceUnavailable)
-					return
-				}
-				writePingStatus(rw, req, http.StatusOK)
 				return
 			}
 		}
@@ -390,28 +369,6 @@ func (g *ReadinessGate) serveFallbackReadyz(rw http.ResponseWriter, req *http.Re
 	rw.WriteHeader(http.StatusOK)
 	if req == nil || req.Method != http.MethodHead {
 		_, _ = rw.Write([]byte(`{"status":"ready"}`))
-	}
-}
-
-func writePingStatus(rw http.ResponseWriter, req *http.Request, code int) {
-	rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	rw.Header().Set("Cache-Control", "no-store")
-	rw.WriteHeader(code)
-	if req == nil || req.Method != http.MethodHead {
-		_, _ = rw.Write([]byte(http.StatusText(code)))
-	}
-}
-
-type statusOnlyRecorder struct {
-	header http.Header
-	status int
-}
-
-func (r *statusOnlyRecorder) Header() http.Header         { return r.header }
-func (r *statusOnlyRecorder) Write(p []byte) (int, error) { return len(p), nil }
-func (r *statusOnlyRecorder) WriteHeader(code int) {
-	if r.status == 0 {
-		r.status = code
 	}
 }
 

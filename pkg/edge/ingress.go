@@ -463,7 +463,7 @@ func buildIngressServer(ctx context.Context, cfg *static.Configuration, web *dra
 			if h == nil {
 				h = http.NotFoundHandler()
 			}
-			if gate != nil && (epName == pingEP || epName == "web") {
+			if gate != nil && pingEP != "" && epName == pingEP {
 				h = gate.WrapProbeHandler(h)
 			}
 			if web != nil && (epName == "web" || cfg.EntryPoints["web"] == nil) {

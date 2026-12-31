@@ -783,6 +783,8 @@ github.com/hanzozt/xweb/v3 v3.0.5 h1:9/cT+Wgd4l4zyK+CNJ1B8NcCtl3YUeb3q4rMfNXTVNc
 github.com/hanzozt/xweb/v3 v3.0.5/go.mod h1:+jnd3zGgMD8+e06oZL+TUDDSGJdBOoaYzeeOkQOf3Oc=
 github.com/hanzozt/zt/v2 v2.0.2-0.20261231002203-2fdbc3a22d95 h1:UbM13AZQnH7EthuKZUa2nAnFT3MC+Na9kLJKyD7j8PI=
 github.com/hanzozt/zt/v2 v2.0.2-0.20261231002203-2fdbc3a22d95/go.mod h1:xaIVfvIbL/++BbSaKsqaJ7UR5qTpPwTDQhE8rNyoll4=
+github.com/hanzozt/zt/v2 v2.0.2-0.20261231150831-64980dc155ef h1:yaFdxL9BQUR1hIRk8s+NyhXwpr8LFViswh1R/gn45qA=
+github.com/hanzozt/zt/v2 v2.0.2-0.20261231150831-64980dc155ef/go.mod h1:xaIVfvIbL/++BbSaKsqaJ7UR5qTpPwTDQhE8rNyoll4=
 github.com/hashicorp/consul/api v1.1.0/go.mod h1:VmuI/Lkw1nC05EYQWNKwWGbkg+FbDBtguAZLlVdkD9Q=
 github.com/hashicorp/consul/api v1.10.1/go.mod h1:XjsvQN+RJGWI2TWy1/kqaE16HrR2J/FWgkYjdZQsX9M=
 github.com/hashicorp/consul/sdk v0.1.1/go.mod h1:VKf9jXwCTEY1QZP2MOLRhb5i/I/ssyNV1vwHyQBF0x8=
