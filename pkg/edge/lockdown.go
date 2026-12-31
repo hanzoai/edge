@@ -428,9 +428,22 @@ func validURLScheme(s string) bool {
 	return true
 }
 
+// ztBootstrapDomainSuffix is the canonical Hanzo Zero-Trust bootstrap DNS
+// domain (e.g. iam.zt.hanzo.ai, edge.zt.hanzo.ai, ctrl.zt.hanzo.ai) used by
+// in-cluster bootstrap Pure-PQ ZAP routes such as cloud-oidc before the fabric
+// session is established.
+const ztBootstrapDomainSuffix = ".zt.hanzo.ai"
+
 func hasZTSuffix(host string) bool {
-	n := len(host)
-	return n >= 3 && host[n-3] == '.' && (host[n-2] == 'z' || host[n-2] == 'Z') && (host[n-1] == 't' || host[n-1] == 'T')
+	h := strings.TrimSuffix(strings.TrimSpace(host), ".")
+	n := len(h)
+	if n > 3 && h[n-3] == '.' && (h[n-2] == 'z' || h[n-2] == 'Z') && (h[n-1] == 't' || h[n-1] == 'T') {
+		return true
+	}
+	if n > len(ztBootstrapDomainSuffix) && strings.EqualFold(h[n-len(ztBootstrapDomainSuffix):], ztBootstrapDomainSuffix) {
+		return true
+	}
+	return false
 }
 
 func isLoopbackHost(host string) bool {

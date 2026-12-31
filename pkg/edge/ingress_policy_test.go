@@ -870,3 +870,70 @@ func TestEdgeStrictPurePQDefaultAndUnconditionalP256Ban(t *testing.T) {
 		t.Fatal("legacy opt-in client MUST unconditionally reject CurveP256 KEM server")
 	}
 }
+
+func TestZTBootstrapDomainPolicy(t *testing.T) {
+	policy := BackendPolicy{StrictZT: true, RequirePQ: true}
+
+	allowed := []string{
+		"zap+pq://iam.zt.hanzo.ai:9653",
+		"zap+native+pq://iam.zt.hanzo.ai:9653",
+		"https://edge.zt.hanzo.ai:443",
+		"zap+pq://IAM.ZT.HANZO.AI.:9653",
+		"zap+pq://cloud.zt:9653",
+	}
+	for _, u := range allowed {
+		if err := policy.ValidateHTTPBackendURL(u); err != nil {
+			t.Errorf("ValidateHTTPBackendURL(%q) unexpected error: %v", u, err)
+		}
+	}
+
+	// Plaintext HTTP and legacy ZAP-HTTP/1.0 remain rejected even on *.zt.hanzo.ai.
+	if err := policy.ValidateHTTPBackendURL("http://iam.zt.hanzo.ai:8000"); !errors.Is(err, ErrPlaintextHTTPForbidden) {
+		t.Errorf("plaintext http://iam.zt.hanzo.ai:8000 err = %v, want ErrPlaintextHTTPForbidden", err)
+	}
+	if err := policy.ValidateHTTPBackendURL("zap-http://iam.zt.hanzo.ai:9653"); !errors.Is(err, ErrZapHTTPForbidden) {
+		t.Errorf("legacy zap-http://iam.zt.hanzo.ai:9653 err = %v, want ErrZapHTTPForbidden", err)
+	}
+
+	// Bare zt.hanzo.ai, arbitrary *.hanzo.ai, cluster DNS, and raw IPs remain rejected under StrictZT.
+	rejected := []string{
+		"zap+pq://zt.hanzo.ai:9653",
+		"zap+pq://api.hanzo.ai:9653",
+		"zap+pq://cloud.hanzo.svc.cluster.local:9653",
+		"zap+pq://10.42.0.91:9653",
+		"zap+pq://.zt.hanzo.ai:9653",
+	}
+	for _, u := range rejected {
+		if err := policy.ValidateHTTPBackendURL(u); err == nil {
+			t.Errorf("ValidateHTTPBackendURL(%q) succeeded, want StrictZT rejection", u)
+		}
+	}
+
+	// End-to-end FilterDynamicConfiguration check: cloud-oidc@file survives while raw IP is quarantined.
+	conf := dynamic.Configuration{
+		HTTP: &dynamic.HTTPConfiguration{
+			Services: map[string]*dynamic.Service{
+				"cloud-oidc@file": {
+					LoadBalancer: &dynamic.ServersLoadBalancer{
+						Servers: []dynamic.Server{{URL: "zap+pq://iam.zt.hanzo.ai:9653"}},
+					},
+				},
+				"rogue-cluster@file": {
+					LoadBalancer: &dynamic.ServersLoadBalancer{
+						Servers: []dynamic.Server{{URL: "zap+pq://cloud.hanzo.svc.cluster.local:9653"}},
+					},
+				},
+			},
+		},
+	}
+	filtered, rej := FilterDynamicConfiguration(conf, policy, nil)
+	if len(filtered.HTTP.Services["cloud-oidc@file"].LoadBalancer.Servers) != 1 {
+		t.Fatalf("cloud-oidc@file was quarantined; want 1 server kept, rejected=%+v", rej)
+	}
+	if len(filtered.HTTP.Services["rogue-cluster@file"].LoadBalancer.Servers) != 0 {
+		t.Fatalf("rogue-cluster@file was NOT quarantined")
+	}
+	if len(rej) != 1 || rej[0].Service != "rogue-cluster@file" {
+		t.Fatalf("unexpected rejected list: %+v", rej)
+	}
+}
