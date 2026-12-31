@@ -105,12 +105,13 @@ func RunEgress(ctx context.Context, args []string, logger *slog.Logger) error {
 	}
 	defer func() { _ = srv.Close() }()
 
+	kmsLower := strings.ToLower(strings.TrimSpace(cfg.KMS))
 	logger.Info("egress plane started",
 		"listen", cfg.Listen,
 		"http_listen", cfg.HTTPListen,
 		"pq_tls", cfg.TLSCert != "",
 		"pq_mtls", cfg.TLSCA != "",
-		"kms_zap_pq", strings.HasPrefix(strings.ToLower(cfg.KMS), "zap+pq://"),
+		"kms_zap_pq", strings.HasPrefix(kmsLower, "zap://") || strings.HasPrefix(kmsLower, "zap+pq://"),
 		"policy_routes", srv.RouteCount(),
 	)
 
