@@ -118,9 +118,10 @@ func FilterDynamicConfiguration(conf dynamic.Configuration, policy BackendPolicy
 			if svc == nil || svc.LoadBalancer == nil || len(svc.LoadBalancer.Servers) == 0 {
 				continue
 			}
+			svcPolicy := policy.ForService(svcName)
 			kept := make([]dynamic.Server, 0, len(svc.LoadBalancer.Servers))
 			for _, srv := range svc.LoadBalancer.Servers {
-				if err := policy.ValidateHTTPBackendURL(srv.URL); err != nil {
+				if err := svcPolicy.ValidateHTTPBackendURL(srv.URL); err != nil {
 					rejected = append(rejected, RejectedBackend{
 						Protocol: "http",
 						Service:  svcName,
@@ -130,8 +131,8 @@ func FilterDynamicConfiguration(conf dynamic.Configuration, policy BackendPolicy
 					logger.Error("quarantining disallowed HTTP backend server",
 						"service", svcName,
 						"url", srv.URL,
-						"strict_zt", policy.StrictZT,
-						"require_pq", policy.RequirePQ,
+						"strict_zt", svcPolicy.StrictZT,
+						"require_pq", svcPolicy.RequirePQ,
 						"error", err,
 					)
 					continue
@@ -152,9 +153,13 @@ func FilterDynamicConfiguration(conf dynamic.Configuration, policy BackendPolicy
 			if svc == nil || svc.LoadBalancer == nil || len(svc.LoadBalancer.Servers) == 0 {
 				continue
 			}
+			svcPolicy := policy.ForService(svcName)
+			if !svcPolicy.StrictZT {
+				continue
+			}
 			kept := make([]dynamic.TCPServer, 0, len(svc.LoadBalancer.Servers))
 			for _, srv := range svc.LoadBalancer.Servers {
-				if err := policy.ValidateTCPBackendAddr(srv.Address); err != nil {
+				if err := svcPolicy.ValidateTCPBackendAddr(srv.Address); err != nil {
 					rejected = append(rejected, RejectedBackend{
 						Protocol: "tcp",
 						Service:  svcName,
@@ -164,7 +169,7 @@ func FilterDynamicConfiguration(conf dynamic.Configuration, policy BackendPolicy
 					logger.Error("quarantining disallowed TCP backend server",
 						"service", svcName,
 						"address", srv.Address,
-						"strict_zt", policy.StrictZT,
+						"strict_zt", svcPolicy.StrictZT,
 						"error", err,
 					)
 					continue

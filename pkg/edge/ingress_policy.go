@@ -126,6 +126,32 @@ func ValidatePQBackendURL(rawURL string, denyLoopbackHTTP bool) error {
 		ErrPlaintextHTTPForbidden, rawURL, normScheme, host)
 }
 
+// IsQuasarHAService reports whether a dynamic ingress service name belongs to
+// the trusted in-cluster QuasarHA provider (e.g. "zt-ctrl-api@quasarha",
+// "zt-ctrl-plane@quasarha", "pg-zap@quasarha", "pg-rw@quasarha", "kv@quasarha",
+// "git-http@quasarha").
+//
+// QuasarHA routes Pure-PQ TLS/ZAP connections directly to leader-elected pod
+// and ClusterIP endpoints (10.42.x.x / 10.43.x.x) in order to bootstrap the
+// Zero-Trust control plane itself and fence active HA writers. Those targets
+// cannot traverse *.zt before ZT has bootstrapped, so StrictZT host filtering
+// exempts @quasarha services while keeping RequirePQ and the unconditional
+// ZAP-HTTP/1.0 and NIST P-256 bans enforced.
+func IsQuasarHAService(serviceName string) bool {
+	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(serviceName)), "@quasarha")
+}
+
+// ForService returns the effective BackendPolicy for the named dynamic
+// service. Trusted @quasarha leader-routed services are exempt from StrictZT
+// host filtering while retaining RequirePQ, DenyLoopbackHTTP, and the
+// unconditional bans on ZAP-HTTP/1.0 and NIST P-256.
+func (p BackendPolicy) ForService(serviceName string) BackendPolicy {
+	if IsQuasarHAService(serviceName) {
+		p.StrictZT = false
+	}
+	return p
+}
+
 // ValidateHTTPBackendURL applies unconditional ZAP-HTTP prohibition plus
 // enabled StrictZT and RequirePQ invariants to an HTTP service backend URL.
 func (p BackendPolicy) ValidateHTTPBackendURL(rawURL string) error {

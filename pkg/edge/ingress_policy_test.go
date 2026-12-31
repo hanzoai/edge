@@ -485,6 +485,130 @@ func TestFilterDynamicConfiguration_RequirePQAndStrictZT(t *testing.T) {
 	})
 }
 
+func TestFilterDynamicConfiguration_QuasarHAStrictZTExemption(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	policy := BackendPolicy{StrictZT: true, RequirePQ: true}
+
+	conf := dynamic.Configuration{
+		HTTP: &dynamic.HTTPConfiguration{
+			Services: map[string]*dynamic.Service{
+				"git-http@quasarha": {
+					LoadBalancer: &dynamic.ServersLoadBalancer{
+						Servers: []dynamic.Server{
+							{URL: "zap+native+pq://10.42.0.55:9653"},
+						},
+					},
+				},
+				"git-http-plaintext@quasarha": {
+					LoadBalancer: &dynamic.ServersLoadBalancer{
+						Servers: []dynamic.Server{
+							{URL: "http://10.42.0.55:3030"},
+							{URL: "zap-http://10.42.0.55:9653"},
+						},
+					},
+				},
+				"git-http@file": {
+					LoadBalancer: &dynamic.ServersLoadBalancer{
+						Servers: []dynamic.Server{
+							{URL: "zap+native+pq://10.42.0.55:9653"},
+						},
+					},
+				},
+			},
+		},
+		TCP: &dynamic.TCPConfiguration{
+			Services: map[string]*dynamic.TCPService{
+				"zt-ctrl-api@quasarha": {
+					LoadBalancer: &dynamic.TCPServersLoadBalancer{
+						Servers: []dynamic.TCPServer{{Address: "10.42.0.91:1280"}},
+					},
+				},
+				"zt-ctrl-plane@quasarha": {
+					LoadBalancer: &dynamic.TCPServersLoadBalancer{
+						Servers: []dynamic.TCPServer{{Address: "10.42.0.91:6262"}},
+					},
+				},
+				"pg-zap@quasarha": {
+					LoadBalancer: &dynamic.TCPServersLoadBalancer{
+						Servers: []dynamic.TCPServer{{Address: "10.43.80.131:9651"}},
+					},
+				},
+				"pg-rw@quasarha": {
+					LoadBalancer: &dynamic.TCPServersLoadBalancer{
+						Servers: []dynamic.TCPServer{{Address: "10.42.1.12:5432"}},
+					},
+				},
+				"kv@quasarha": {
+					LoadBalancer: &dynamic.TCPServersLoadBalancer{
+						Servers: []dynamic.TCPServer{{Address: "10.42.2.8:2379"}},
+					},
+				},
+				"pod-tcp@file": {
+					LoadBalancer: &dynamic.TCPServersLoadBalancer{
+						Servers: []dynamic.TCPServer{{Address: "10.42.0.91:1280"}},
+					},
+				},
+				"clusterip-tcp@kubernetescrd": {
+					LoadBalancer: &dynamic.TCPServersLoadBalancer{
+						Servers: []dynamic.TCPServer{{Address: "10.43.80.131:9651"}},
+					},
+				},
+				"spoof@quasarha@file": {
+					LoadBalancer: &dynamic.TCPServersLoadBalancer{
+						Servers: []dynamic.TCPServer{{Address: "10.42.0.91:1280"}},
+					},
+				},
+				"bare-tcp": {
+					LoadBalancer: &dynamic.TCPServersLoadBalancer{
+						Servers: []dynamic.TCPServer{{Address: "10.43.10.20:5432"}},
+					},
+				},
+			},
+		},
+	}
+
+	filtered, rejected := FilterDynamicConfiguration(conf, policy, logger)
+
+	// @quasarha bootstrap/leader TCP services MUST be allowed under strict_zt=true.
+	for svc, wantAddr := range map[string]string{
+		"zt-ctrl-api@quasarha":   "10.42.0.91:1280",
+		"zt-ctrl-plane@quasarha": "10.42.0.91:6262",
+		"pg-zap@quasarha":        "10.43.80.131:9651",
+		"pg-rw@quasarha":         "10.42.1.12:5432",
+		"kv@quasarha":            "10.42.2.8:2379",
+	} {
+		srvs := filtered.TCP.Services[svc].LoadBalancer.Servers
+		if len(srvs) != 1 || srvs[0].Address != wantAddr {
+			t.Errorf("@quasarha TCP service %s = %+v, want [%s]", svc, srvs, wantAddr)
+		}
+	}
+
+	// Regular non-quasarha TCP services with pod/ClusterIPs MUST still be rejected under strict_zt=true.
+	for _, svc := range []string{"pod-tcp@file", "clusterip-tcp@kubernetescrd", "spoof@quasarha@file", "bare-tcp"} {
+		if got := len(filtered.TCP.Services[svc].LoadBalancer.Servers); got != 0 {
+			t.Errorf("non-quasarha TCP service %s should be quarantined under strict_zt=true, got %d servers", svc, got)
+		}
+	}
+
+	// @quasarha HTTP service with native PQ ZAP over pod IP MUST be allowed under strict_zt=true.
+	if got := filtered.HTTP.Services["git-http@quasarha"].LoadBalancer.Servers; len(got) != 1 || got[0].URL != "zap+native+pq://10.42.0.55:9653" {
+		t.Errorf("git-http@quasarha = %+v, want [zap+native+pq://10.42.0.55:9653]", got)
+	}
+	// @quasarha HTTP plaintext and ZAP-HTTP MUST still be rejected by RequirePQ / ErrZapHTTPForbidden.
+	if got := len(filtered.HTTP.Services["git-http-plaintext@quasarha"].LoadBalancer.Servers); got != 0 {
+		t.Errorf("git-http-plaintext@quasarha should still be quarantined by RequirePQ/ZapHTTP, got %d servers", got)
+	}
+	// Non-quasarha HTTP service targeting pod IP MUST still be rejected under strict_zt=true.
+	if got := len(filtered.HTTP.Services["git-http@file"].LoadBalancer.Servers); got != 0 {
+		t.Errorf("git-http@file should still be quarantined under strict_zt=true, got %d servers", got)
+	}
+
+	// Expected rejections: 2 (git-http-plaintext@quasarha) + 1 (git-http@file) + 4 (non-quasarha TCP) = 7.
+	if len(rejected) != 7 {
+		t.Errorf("rejected count = %d, want 7 (%+v)", len(rejected), rejected)
+	}
+}
+
 func makeSelfSignedP256Cert(t *testing.T) (*x509.Certificate, tls.Certificate) {
 	t.Helper()
 	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
