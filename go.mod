@@ -12,11 +12,11 @@ require (
 	github.com/hanzoai/gateway/v2 v2.16.33-0.20261222101107-2d09663e0d21
 	github.com/hanzoai/ingress-parser v0.2.3
 	github.com/hanzoai/jwt v1.0.1
-	github.com/hanzozt/edge-api v0.27.7
+	github.com/hanzozt/edge-api v0.27.8-0.20270101015726-f9ba3889ee46
 	github.com/hanzozt/identity v1.0.130
-	github.com/hanzozt/sdk-golang v1.6.7-0.20261229143855-eae31bc8f3a8
+	github.com/hanzozt/sdk-golang v1.6.7-0.20270101012856-25fefa9a3328
 	github.com/hanzozt/transport/v2 v2.0.223
-	github.com/hanzozt/zt/v2 v2.0.2-0.20261231150831-64980dc155ef
+	github.com/hanzozt/zt/v2 v2.0.2-0.20270101015917-81be3b2e6110
 	github.com/michaelquigley/pfxlog v1.0.0
 	github.com/rs/zerolog v1.34.0
 	github.com/sirupsen/logrus v1.9.4
