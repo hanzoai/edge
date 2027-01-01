@@ -781,8 +781,8 @@ github.com/hanzozt/x509-claims v1.0.5 h1:h3pDfAXrGodYxgWHwlb4ZeqFmBMsecDWWKGdwZr
 github.com/hanzozt/x509-claims v1.0.5/go.mod h1:cGq0S4RGyNbLF2HZopE5gqlLT7m8MQdWcX9LSdaMwls=
 github.com/hanzozt/xweb/v3 v3.0.5 h1:9/cT+Wgd4l4zyK+CNJ1B8NcCtl3YUeb3q4rMfNXTVNc=
 github.com/hanzozt/xweb/v3 v3.0.5/go.mod h1:+jnd3zGgMD8+e06oZL+TUDDSGJdBOoaYzeeOkQOf3Oc=
-github.com/hanzozt/zt/v2 v2.0.2-0.20270101015917-81be3b2e6110 h1:ATEyiOI9nh5++FLp48OSmPAPSdYg27q8CeYz/YZUfZo=
-github.com/hanzozt/zt/v2 v2.0.2-0.20270101015917-81be3b2e6110/go.mod h1:TwmbRlRot+7weZnIDQ7qn6lO32usJbu009DGW8099uY=
+github.com/hanzozt/zt/v2 v2.0.2-0.20270101100846-7c361724f420 h1:Dz82AichKHQL6Zfuj5yXdSe8ErfYT7zccigyNercmLs=
+github.com/hanzozt/zt/v2 v2.0.2-0.20270101100846-7c361724f420/go.mod h1:TwmbRlRot+7weZnIDQ7qn6lO32usJbu009DGW8099uY=
 github.com/hashicorp/consul/api v1.1.0/go.mod h1:VmuI/Lkw1nC05EYQWNKwWGbkg+FbDBtguAZLlVdkD9Q=
 github.com/hashicorp/consul/api v1.10.1/go.mod h1:XjsvQN+RJGWI2TWy1/kqaE16HrR2J/FWgkYjdZQsX9M=
 github.com/hashicorp/consul/sdk v0.1.1/go.mod h1:VKf9jXwCTEY1QZP2MOLRhb5i/I/ssyNV1vwHyQBF0x8=

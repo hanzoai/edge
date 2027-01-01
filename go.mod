@@ -16,7 +16,7 @@ require (
 	github.com/hanzozt/identity v1.0.130
 	github.com/hanzozt/sdk-golang v1.6.7-0.20270101012856-25fefa9a3328
 	github.com/hanzozt/transport/v2 v2.0.223
-	github.com/hanzozt/zt/v2 v2.0.2-0.20270101015917-81be3b2e6110
+	github.com/hanzozt/zt/v2 v2.0.2-0.20270101100846-7c361724f420
 	github.com/michaelquigley/pfxlog v1.0.0
 	github.com/rs/zerolog v1.34.0
 	github.com/sirupsen/logrus v1.9.4

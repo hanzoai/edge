@@ -104,9 +104,10 @@ func runZT(ctx context.Context, logger *slog.Logger, sdkDrain <-chan struct{}, t
 	cmd.SetContext(ctx)
 
 	opts := ztrun.Options{
-		SDKDrain:        sdkDrain,
-		LogFormatter:    "json",
-		CliAgentEnabled: envBool("EDGE_ZT_CLI_AGENT", true),
+		SDKDrain:             sdkDrain,
+		DisableSignalHandler: true,
+		LogFormatter:         "json",
+		CliAgentEnabled:      envBool("EDGE_ZT_CLI_AGENT", true),
 	}
 	if err := ztrun.Controller(cmd, opts); err != nil && ctx.Err() == nil {
 		return err
