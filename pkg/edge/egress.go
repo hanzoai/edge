@@ -12,9 +12,12 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hanzoai/egress"
 )
+
+const egressShutdownTimeout = 30 * time.Second
 
 // kernelSwapDisabled reports whether Linux has zero configured swap space
 // (SwapTotal == 0 in /proc/meminfo and no active devices in /proc/swaps).
@@ -73,6 +76,9 @@ func parseKernelSwapDisabled(meminfo, swaps []byte) bool {
 // RunEgress embeds github.com/hanzoai/egress directly in-process as an optional
 // outbound trust-boundary plane inside hanzo-edge, with zero duplicated code.
 func RunEgress(ctx context.Context, args []string, logger *slog.Logger) error {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	var cfg egress.Config
 	fs := flag.NewFlagSet("egress", flag.ContinueOnError)
 	cfg.Flags(fs)
@@ -115,6 +121,10 @@ func RunEgress(ctx context.Context, args []string, logger *slog.Logger) error {
 		"policy_routes", srv.RouteCount(),
 	)
 
+	if err := ctx.Err(); err != nil {
+		return nil
+	}
+
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- srv.Listen()
@@ -122,8 +132,23 @@ func RunEgress(ctx context.Context, args []string, logger *slog.Logger) error {
 
 	select {
 	case <-ctx.Done():
-		logger.Info("egress plane shutting down")
-		_ = srv.Close()
+		logger.Info("egress plane draining", "timeout", egressShutdownTimeout.String())
+		drainCtx, cancel := context.WithTimeout(context.Background(), egressShutdownTimeout)
+		defer cancel()
+		if app := srv.App(); app != nil {
+			if err := app.ShutdownWithContext(drainCtx); err != nil {
+				logger.Warn("egress graceful shutdown error", "error", err)
+			}
+		}
+		select {
+		case err := <-errCh:
+			if err != nil {
+				logger.Debug("egress listener exited after shutdown", "error", err)
+			}
+		case <-drainCtx.Done():
+			logger.Warn("egress listener did not exit before drain deadline")
+		}
+		logger.Info("egress plane stopped")
 		return nil
 	case err := <-errCh:
 		return err

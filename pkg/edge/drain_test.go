@@ -1,6 +1,11 @@
 package edge
 
 import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -103,5 +108,301 @@ func TestDrainDelayConfigAndRemaining(t *testing.T) {
 	// If preStop already held longer than DrainDelay, remaining is 0.
 	if rem := remainingDrainDelay(10*time.Millisecond, w); rem != 0 {
 		t.Fatalf("expected 0 remaining delay when elapsed >= drainDelay, got %v", rem)
+	}
+}
+
+func TestDrainTimeoutConfig(t *testing.T) {
+	t.Setenv("EDGE_INGRESS_ENABLED", "true")
+	t.Setenv(EnvDrainTimeout, "")
+	cfg, err := ConfigFromEnv(nil)
+	if err != nil {
+		t.Fatalf("ConfigFromEnv default DrainTimeout failed: %v", err)
+	}
+	if DefaultDrainTimeout != 45*time.Second {
+		t.Fatalf("expected DefaultDrainTimeout=45s, got %v", DefaultDrainTimeout)
+	}
+	if cfg.DrainTimeout != DefaultDrainTimeout {
+		t.Fatalf("expected default DrainTimeout=%v, got %v", DefaultDrainTimeout, cfg.DrainTimeout)
+	}
+
+	t.Setenv(EnvDrainTimeout, "30s")
+	cfg, err = ConfigFromEnv(nil)
+	if err != nil || cfg.DrainTimeout != 30*time.Second {
+		t.Fatalf("expected DrainTimeout=30s, got %v err=%v", cfg.DrainTimeout, err)
+	}
+
+	for _, bad := range []string{"0s", "-1s", "bogus"} {
+		t.Setenv(EnvDrainTimeout, bad)
+		if _, err := ConfigFromEnv(nil); err == nil {
+			t.Fatalf("expected error for %s=%q", EnvDrainTimeout, bad)
+		}
+	}
+
+	if err := (Config{IngressEnabled: true, DrainTimeout: -time.Second}).Validate(); err == nil {
+		t.Fatal("expected Validate() to reject negative DrainTimeout")
+	}
+	if got := effectiveDrainTimeout(0); got != DefaultDrainTimeout {
+		t.Fatalf("expected effectiveDrainTimeout(0)=%v, got %v", DefaultDrainTimeout, got)
+	}
+}
+
+func TestTwoStageShutdownDrainsTrafficBeforeInfra(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	web := drain.NewWeb(true)
+	gate := NewReadinessGate(true)
+
+	ingressStarted := make(chan struct{})
+	egressStarted := make(chan struct{})
+	ztStarted := make(chan struct{})
+	statusStarted := make(chan struct{})
+
+	ingressCanceled := make(chan struct{})
+	egressCanceled := make(chan struct{})
+	ztCanceled := make(chan struct{})
+	statusCanceled := make(chan struct{})
+
+	releaseIngress := make(chan struct{})
+	releaseEgress := make(chan struct{})
+
+	done := make(chan error, 1)
+	go func() {
+		done <- runTwoStage(ctx, Config{
+			IngressEnabled: true,
+			EgressEnabled:  true,
+			ZTEnabled:      true,
+			StatusEnabled:  true,
+			DrainDelay:     0,
+			DrainTimeout:   5 * time.Second,
+		}, logger, web, gate, nil, planeRunners{
+			zt: func(c context.Context) error {
+				close(ztStarted)
+				<-c.Done()
+				close(ztCanceled)
+				return nil
+			},
+			status: func(c context.Context) error {
+				close(statusStarted)
+				<-c.Done()
+				close(statusCanceled)
+				return nil
+			},
+			ingress: func(c context.Context) error {
+				close(ingressStarted)
+				<-c.Done()
+				close(ingressCanceled)
+				<-releaseIngress
+				return nil
+			},
+			egress: func(c context.Context) error {
+				close(egressStarted)
+				<-c.Done()
+				close(egressCanceled)
+				<-releaseEgress
+				return nil
+			},
+		})
+	}()
+
+	<-ingressStarted
+	<-egressStarted
+	<-ztStarted
+	<-statusStarted
+
+	// Trigger SIGTERM/ctx cancel.
+	cancel()
+
+	// Stage 1: ingress and egress must both receive cancel immediately.
+	select {
+	case <-ingressCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for ingress cancel")
+	}
+	select {
+	case <-egressCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for egress cancel")
+	}
+
+	if !gate.IsDraining() || !web.Draining() {
+		t.Fatal("expected gate and web draining immediately on SIGTERM")
+	}
+	select {
+	case <-web.SDKDrain():
+	default:
+		t.Fatal("expected SDKDrain closed immediately on SIGTERM")
+	}
+
+	// While ingress and egress are still draining, zt and status MUST stay up.
+	select {
+	case <-ztCanceled:
+		t.Fatal("zt canceled prematurely while ingress and egress were still draining")
+	case <-statusCanceled:
+		t.Fatal("status canceled prematurely while ingress and egress were still draining")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// Finish ingress only; egress is still draining so zt/status must stay up.
+	close(releaseIngress)
+	select {
+	case <-ztCanceled:
+		t.Fatal("zt canceled prematurely while egress was still draining")
+	case <-statusCanceled:
+		t.Fatal("status canceled prematurely while egress was still draining")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// Finish egress; Stage 2 must now cancel both status and zt cleanly.
+	close(releaseEgress)
+	select {
+	case <-ztCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for zt Stage 2 cancel")
+	}
+	select {
+	case <-statusCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for status Stage 2 cancel")
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runTwoStage returned unexpected error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for runTwoStage to return")
+	}
+}
+
+func TestTwoStageShutdownDrainCeilingUnblocksInfra(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	web := drain.NewWeb(true)
+	gate := NewReadinessGate(true)
+
+	ingressStarted := make(chan struct{})
+	ztStarted := make(chan struct{})
+	ztCanceled := make(chan struct{})
+	releaseStuckIngress := make(chan struct{})
+	defer close(releaseStuckIngress)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- runTwoStage(ctx, Config{
+			IngressEnabled: true,
+			ZTEnabled:      true,
+			DrainDelay:     0,
+			DrainTimeout:   80 * time.Millisecond,
+		}, logger, web, gate, nil, planeRunners{
+			zt: func(c context.Context) error {
+				close(ztStarted)
+				<-c.Done()
+				close(ztCanceled)
+				return nil
+			},
+			ingress: func(c context.Context) error {
+				close(ingressStarted)
+				<-c.Done()
+				<-releaseStuckIngress
+				return nil
+			},
+		})
+	}()
+
+	<-ingressStarted
+	<-ztStarted
+	cancel()
+
+	// Stage 2 must fire once the 80ms ceiling expires even though ingress is stuck.
+	select {
+	case <-ztCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Stage 2 zt cancel after DrainTimeout ceiling")
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runTwoStage returned unexpected error: %v", err)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("timed out waiting for runTwoStage to return after ceiling")
+	}
+}
+
+func TestTwoStageShutdownFatalPlaneSkipsDrainDelay(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	web := drain.NewWeb(true)
+	gate := NewReadinessGate(true)
+
+	ingressCanceled := make(chan struct{})
+	statusCanceled := make(chan struct{})
+	releaseIngress := make(chan struct{})
+	ztErr := errors.New("zt controller crashed")
+
+	start := time.Now()
+	done := make(chan error, 1)
+	go func() {
+		done <- runTwoStage(ctx, Config{
+			IngressEnabled: true,
+			StatusEnabled:  true,
+			ZTEnabled:      true,
+			DrainDelay:     5 * time.Second,
+			DrainTimeout:   2 * time.Second,
+		}, logger, web, gate, nil, planeRunners{
+			zt: func(_ context.Context) error {
+				return ztErr
+			},
+			status: func(c context.Context) error {
+				<-c.Done()
+				close(statusCanceled)
+				return nil
+			},
+			ingress: func(c context.Context) error {
+				<-c.Done()
+				close(ingressCanceled)
+				<-releaseIngress
+				return nil
+			},
+		})
+	}()
+
+	// Fatal error must abort DrainDelay immediately and start Stage 1.
+	select {
+	case <-ingressCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for ingress cancel on fatal zt error")
+	}
+	if time.Since(start) >= 2*time.Second {
+		t.Fatalf("expected DrainDelay to be skipped on fatal error, took %v", time.Since(start))
+	}
+
+	// Status stays up until ingress finishes draining.
+	select {
+	case <-statusCanceled:
+		t.Fatal("status canceled before ingress finished draining")
+	case <-time.After(40 * time.Millisecond):
+	}
+
+	close(releaseIngress)
+	select {
+	case <-statusCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for status cancel after ingress drained")
+	}
+
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "zt plane") || !errors.Is(err, ztErr) {
+			t.Fatalf("expected wrapped zt plane error, got %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for runTwoStage to return")
 	}
 }

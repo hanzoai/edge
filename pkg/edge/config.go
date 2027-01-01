@@ -18,6 +18,14 @@ const DefaultDrainDelay = 15 * time.Second
 // EnvDrainDelay overrides DefaultDrainDelay via a Go duration string (e.g. "15s", "0s").
 const EnvDrainDelay = "EDGE_DRAIN_DELAY"
 
+// DefaultDrainTimeout is the Stage 1 ceiling waiting for traffic planes
+// (ingress and egress) to finish draining in-flight streams before Stage 2
+// shuts down infrastructure planes (status and zt).
+const DefaultDrainTimeout = 45 * time.Second
+
+// EnvDrainTimeout overrides DefaultDrainTimeout via a positive Go duration string (e.g. "45s").
+const EnvDrainTimeout = "EDGE_DRAIN_TIMEOUT"
+
 // Config controls which orthogonal Hanzo edge planes run inside hanzo-edge.
 type Config struct {
 	// IngressArgs passes CLI args (e.g. --configFile=...) to hanzo.ai/ingress.
@@ -66,11 +74,20 @@ type Config struct {
 	// readiness to 503 before canceling serving planes. Defaults to
 	// DefaultDrainDelay (15s) via ConfigFromEnv; zero disables extra wait.
 	DrainDelay time.Duration
+
+	// DrainTimeout bounds Stage 1 shutdown waiting for ingress and egress to
+	// drain in-flight connections before Stage 2 cancels status and zt.
+	// Zero defaults to DefaultDrainTimeout (45s).
+	DrainTimeout time.Duration
 }
 
 // ConfigFromEnv builds an edge Config from environment variables and CLI args.
 func ConfigFromEnv(args []string) (Config, error) {
 	drainDelay, err := drainDelayFromEnv()
+	if err != nil {
+		return Config{}, err
+	}
+	drainTimeout, err := drainTimeoutFromEnv()
 	if err != nil {
 		return Config{}, err
 	}
@@ -89,6 +106,7 @@ func ConfigFromEnv(args []string) (Config, error) {
 		AllowHybridCrypto: allowHybridCryptoFromEnv(),
 		AllowLegacyCrypto: allowLegacyCryptoFromEnv(),
 		DrainDelay:        drainDelay,
+		DrainTimeout:      drainTimeout,
 	}
 	if !hasConfigFlag(cfg.IngressArgs) && os.Getenv("EDGE_INGRESS_CONFIG") != "" {
 		cfg.IngressArgs = append([]string{"--configFile=" + os.Getenv("EDGE_INGRESS_CONFIG")}, cfg.IngressArgs...)
@@ -123,6 +141,9 @@ func (c Config) Validate() error {
 	if c.DrainDelay < 0 {
 		return fmt.Errorf("%s must not be negative: %v", EnvDrainDelay, c.DrainDelay)
 	}
+	if c.DrainTimeout < 0 {
+		return fmt.Errorf("%s must not be negative: %v", EnvDrainTimeout, c.DrainTimeout)
+	}
 	return nil
 }
 
@@ -137,6 +158,21 @@ func drainDelayFromEnv() (time.Duration, error) {
 	}
 	if d < 0 {
 		return 0, fmt.Errorf("%s must not be negative: %v", EnvDrainDelay, d)
+	}
+	return d, nil
+}
+
+func drainTimeoutFromEnv() (time.Duration, error) {
+	raw := strings.TrimSpace(os.Getenv(EnvDrainTimeout))
+	if raw == "" {
+		return DefaultDrainTimeout, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s %q: %w", EnvDrainTimeout, raw, err)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("%s must be positive: %v", EnvDrainTimeout, d)
 	}
 	return d, nil
 }

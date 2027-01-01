@@ -13,9 +13,25 @@ import (
 	_ "hanzo.ai/fabric"
 )
 
+type planeRunners struct {
+	zt      func(context.Context) error
+	status  func(context.Context) error
+	ingress func(context.Context) error
+	egress  func(context.Context) error
+}
+
 // Run starts all configured orthogonal Hanzo edge planes concurrently and
-// coordinates zero-downtime drain-before-kill shutdown on context cancellation
-// or fatal plane failure.
+// coordinates two-stage zero-downtime drain-before-kill shutdown on context
+// cancellation or fatal plane failure:
+//
+//   - Stage 0: flip /readyz to 503, disable HTTP/1 keep-alives, advise ZT SDK
+//     peers, and hold any remaining DrainDelay propagation window.
+//   - Stage 1: cancel traffic planes (ingress, egress) first while zt and
+//     status remain online so in-flight HTTP/2, WebSocket, git/OCI, and
+//     Pure-PQ ZAP streams drain cleanly over *.zt and loopback backends,
+//     bounded by DrainTimeout (default 45s).
+//   - Stage 2: only after ingress and egress exit (or hit DrainTimeout),
+//     cancel status and zt and wait for clean teardown.
 func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	if err := cfg.Validate(); err != nil {
 		return err
@@ -23,13 +39,6 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
-
-	// Decouple plane lifetimes from the outer signal ctx so SIGTERM/SIGINT can
-	// immediately flip readiness to 503, disable keep-alives, advise ZT SDK
-	// peers, and keep serving in-flight connections for DrainDelay before
-	// closing listeners.
-	planeCtx, cancelPlanes := context.WithCancel(context.Background())
-	defer cancelPlanes()
 
 	web := configuredWeb(cfg)
 	gate := NewReadinessGate(cfg.ZTEnabled)
@@ -52,78 +61,197 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		}
 	}
 
-	var wg sync.WaitGroup
+	var runners planeRunners
+	if cfg.ZTEnabled {
+		runners.zt = func(c context.Context) error {
+			return runZT(c, logger, sdkDrain, gate.ZTRouter())
+		}
+	}
+	if cfg.StatusEnabled {
+		runners.status = func(c context.Context) error {
+			return RunStatus(c, cfg.StatusConfigPath, cfg.StatusListenAddr, logger)
+		}
+	}
+	if cfg.IngressEnabled {
+		runners.ingress = func(c context.Context) error {
+			return runIngress(c, cfg.IngressArgs, logger, web, gate, BackendPolicyFromConfig(cfg))
+		}
+	}
+	if cfg.EgressEnabled {
+		runners.egress = func(c context.Context) error {
+			return RunEgress(c, cfg.EgressArgs, logger)
+		}
+	}
+
+	return runTwoStage(ctx, cfg, logger, web, gate, closeFallbackSDK, runners)
+}
+
+func runTwoStage(
+	ctx context.Context,
+	cfg Config,
+	logger *slog.Logger,
+	web *drain.Web,
+	gate *ReadinessGate,
+	closeFallbackSDK func(),
+	runners planeRunners,
+) error {
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	// Decouple traffic plane lifetimes (ingress, egress) from infrastructure
+	// planes (zt, status) so SIGTERM drains in-flight streams before tearing
+	// down the ZT overlay or local status backend.
+	trafficCtx, cancelTraffic := context.WithCancel(context.Background())
+	defer cancelTraffic()
+	infraCtx, cancelInfra := context.WithCancel(context.Background())
+	defer cancelInfra()
+
+	var (
+		trafficWG sync.WaitGroup
+		infraWG   sync.WaitGroup
+		fatalOnce sync.Once
+	)
+	fatalCh := make(chan struct{})
+	triggerFatal := func() {
+		fatalOnce.Do(func() { close(fatalCh) })
+	}
 	errCh := make(chan error, 4)
 
-	launch := func(name string, fn func(context.Context) error) {
+	launch := func(wg *sync.WaitGroup, planeCtx context.Context, name string, fn func(context.Context) error) {
+		if fn == nil {
+			return
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			if err := fn(planeCtx); err != nil && planeCtx.Err() == nil {
 				errCh <- fmt.Errorf("%s plane: %w", name, err)
-				cancelPlanes()
+				triggerFatal()
 			}
 		}()
 	}
 
-	if cfg.ZTEnabled {
-		launch("zt", func(c context.Context) error {
-			return runZT(c, logger, sdkDrain, gate.ZTRouter())
-		})
-	}
-	if cfg.StatusEnabled {
-		launch("status", func(c context.Context) error {
-			return RunStatus(c, cfg.StatusConfigPath, cfg.StatusListenAddr, logger)
-		})
-	}
-	if cfg.IngressEnabled {
-		launch("ingress", func(c context.Context) error {
-			return runIngress(c, cfg.IngressArgs, logger, web, gate, BackendPolicyFromConfig(cfg))
-		})
-	}
-	if cfg.EgressEnabled {
-		launch("egress", func(c context.Context) error {
-			return RunEgress(c, cfg.EgressArgs, logger)
-		})
+	launch(&infraWG, infraCtx, "zt", runners.zt)
+	launch(&infraWG, infraCtx, "status", runners.status)
+	launch(&trafficWG, trafficCtx, "ingress", runners.ingress)
+	launch(&trafficWG, trafficCtx, "egress", runners.egress)
+
+	trafficDone := make(chan struct{})
+	if runners.ingress != nil || runners.egress != nil {
+		go func() {
+			trafficWG.Wait()
+			close(trafficDone)
+		}()
+	} else {
+		close(trafficDone)
 	}
 
-	// Coordinate Drain-Before-Kill when the outer signal context cancels.
+	infraDone := make(chan struct{})
+	if runners.zt != nil || runners.status != nil {
+		go func() {
+			infraWG.Wait()
+			close(infraDone)
+		}()
+	} else {
+		close(infraDone)
+	}
+
+	allDone := make(chan struct{})
 	go func() {
-		select {
-		case <-ctx.Done():
-			// Immediately flip readiness (/readyz + /ping) to 503, disable
-			// HTTP/1 keep-alives, and signal the embedded ZT router to advise
-			// SDK peers before waiting out any remaining drain window.
-			gate.MarkDraining()
-			delay := remainingDrainDelay(cfg.DrainDelay, web)
-			web.Begin()
-			closeFallbackSDK()
-
-			if delay > 0 {
-				logger.Info("edge draining before closing listeners",
-					"drain_delay", delay.String(),
-					"configured_delay", cfg.DrainDelay.String(),
-				)
-				timer := time.NewTimer(delay)
-				select {
-				case <-timer.C:
-				case <-planeCtx.Done():
-					timer.Stop()
-				}
-			}
-			cancelPlanes()
-		case <-planeCtx.Done():
-		}
+		<-trafficDone
+		<-infraDone
+		close(allDone)
 	}()
 
-	wg.Wait()
-	close(errCh)
-	for err := range errCh {
-		if err != nil {
-			return err
+	select {
+	case <-ctx.Done():
+		// Immediately flip /readyz to 503, disable HTTP/1 keep-alives, and
+		// signal the embedded ZT router to advise SDK peers before waiting
+		// out any remaining drain propagation window.
+		gate.MarkDraining()
+		delay := remainingDrainDelay(cfg.DrainDelay, web)
+		web.Begin()
+		if closeFallbackSDK != nil {
+			closeFallbackSDK()
+		}
+
+		if delay > 0 {
+			logger.Info("edge draining before closing listeners",
+				"drain_delay", delay.String(),
+				"configured_delay", cfg.DrainDelay.String(),
+			)
+			timer := time.NewTimer(delay)
+			select {
+			case <-timer.C:
+			case <-fatalCh:
+				timer.Stop()
+			case <-allDone:
+				timer.Stop()
+			}
+		}
+	case <-fatalCh:
+		gate.MarkDraining()
+		web.Begin()
+		if closeFallbackSDK != nil {
+			closeFallbackSDK()
+		}
+	case <-allDone:
+	}
+
+	// Stage 1: Cancel ingress and egress first and wait for all in-flight
+	// streams to finish draining while zt and status remain online.
+	cancelTraffic()
+	drainCeiling := effectiveDrainTimeout(cfg.DrainTimeout)
+	select {
+	case <-trafficDone:
+	default:
+		logger.Info("edge stage 1 shutdown: draining ingress and egress while zt and status stay up",
+			"drain_timeout", drainCeiling.String(),
+		)
+		trafficTimer := time.NewTimer(drainCeiling)
+		select {
+		case <-trafficDone:
+			trafficTimer.Stop()
+		case <-trafficTimer.C:
+			logger.Warn("edge stage 1 drain timeout reached; proceeding to zt and status shutdown",
+				"drain_timeout", drainCeiling.String(),
+			)
 		}
 	}
-	return nil
+
+	// Stage 2: Only after ingress and egress finish draining (or timeout),
+	// shut down status and zt cleanly.
+	cancelInfra()
+	<-infraDone
+
+	// If a traffic plane exceeded Stage 1's drain ceiling, allow a brief
+	// unwind window now that zt and status have closed without blocking exit.
+	select {
+	case <-trafficDone:
+	default:
+		grace := time.NewTimer(2 * time.Second)
+		select {
+		case <-trafficDone:
+			grace.Stop()
+		case <-grace.C:
+			logger.Warn("edge traffic planes did not unwind after infrastructure shutdown")
+		}
+	}
+
+	select {
+	case err := <-errCh:
+		return err
+	default:
+		return nil
+	}
+}
+
+func effectiveDrainTimeout(d time.Duration) time.Duration {
+	if d <= 0 {
+		return DefaultDrainTimeout
+	}
+	return d
 }
 
 // remainingDrainDelay computes how much of drainDelay still needs to be held
