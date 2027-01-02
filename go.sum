@@ -727,8 +727,8 @@ github.com/gtank/ristretto255 v0.2.0 h1:LeOuWr6giplWkkMizx2emfG03SRPJqKt1nfIHLVH
 github.com/gtank/ristretto255 v0.2.0/go.mod h1:OJ1ox/dWcp7sJ5grYDcZ+kkHYuj5nelW5aaL7ESVXBw=
 github.com/hanzoai/dashscopego v0.6.0 h1:sLUepwcnVajaDgzlgfuJWkZblBg9UIalkpFUjXHx0Fg=
 github.com/hanzoai/dashscopego v0.6.0/go.mod h1:ciV938pktk0Tw6ssGYzEdxwS8OaHgv3xCWiy7W5664E=
-github.com/hanzoai/egress v0.2.8-0.20261231081411-ac85b6a7ddd3 h1:sZn4cwkZstVoDOHwjc29t1utigd6ihFXL6tcDx9UP2o=
-github.com/hanzoai/egress v0.2.8-0.20261231081411-ac85b6a7ddd3/go.mod h1:p/TIbBxK5x3lzOpOG7NQf7E5K1E8CCWdg8s/cnJIQrY=
+github.com/hanzoai/egress v0.2.8-0.20270102015047-dd3d9ab9e06a h1:557Th8cnkakWvQAlHQIbQnFFMWAxTd6uHrBLi4DJMEQ=
+github.com/hanzoai/egress v0.2.8-0.20270102015047-dd3d9ab9e06a/go.mod h1:/iUwAE5UVAuCxC9sRSHbVEJBmL0cmVPQBp7hMXxxj1M=
 github.com/hanzoai/egress/spend v0.1.0 h1:A74tNThhAZaZxLVHWgh8stDY65++sS5iX5h4YDuRrrQ=
 github.com/hanzoai/egress/spend v0.1.0/go.mod h1:30IhO926/EhcGC2kIwPmpzIeswAipUv9pi2ni25LZ4A=
 github.com/hanzoai/gateway/v2 v2.16.33-0.20261222101107-2d09663e0d21 h1:XuDRM24fOh57uUAbiGF5lU3lAz7ooDTRlTON0NHyrHE=
