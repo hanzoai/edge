@@ -3,6 +3,7 @@ package edge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -127,6 +128,21 @@ func TestZTRuntimeInitAndFailClosedEnv(t *testing.T) {
 	t.Setenv("ZT_CTRL_ADVERTISED_ADDRESS", "")
 	if err := RunZT(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
 		t.Fatal("expected RunZT to fail closed when ZT_CTRL_ADVERTISED_ADDRESS is unset")
+	}
+}
+
+func TestStatusRetry(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	runs := 0
+	retry(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Millisecond, func(context.Context) error {
+		runs++
+		if runs == 3 {
+			cancel()
+		}
+		return errors.New("store unreachable")
+	})
+	if runs != 3 {
+		t.Fatalf("runs = %d, want 3", runs)
 	}
 }
 

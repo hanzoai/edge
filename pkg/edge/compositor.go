@@ -68,8 +68,12 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		}
 	}
 	if cfg.StatusEnabled {
+		// The status page must not stop the edge: retry instead of failing.
 		runners.status = func(c context.Context) error {
-			return RunStatus(c, cfg.StatusConfigPath, cfg.StatusListenAddr, logger)
+			retry(c, logger, statusRetry, func(c context.Context) error {
+				return RunStatus(c, cfg.StatusConfigPath, cfg.StatusListenAddr, logger)
+			})
+			return nil
 		}
 	}
 	if cfg.IngressEnabled {

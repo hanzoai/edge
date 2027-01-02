@@ -90,6 +90,24 @@ func RunStatus(ctx context.Context, configPath, listenAddr string, logger *slog.
 	}
 }
 
+const statusRetry = 30 * time.Second
+
+// retry runs the status plane until ctx is done, waiting between attempts.
+func retry(ctx context.Context, logger *slog.Logger, wait time.Duration, run func(context.Context) error) {
+	for {
+		err := run(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		logger.Error("status stopped, retrying", "error", err, "wait", wait)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
 func configureStatusLogging() {
 	lvl := os.Getenv("GATUS_LOG_LEVEL")
 	if parsed, err := logr.LevelFromString(lvl); err == nil {
