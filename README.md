@@ -43,7 +43,7 @@ Edge is not on crates.io yet, and there is no published container image. Build
 it from source:
 
 ```bash
-git clone https://git.hanzo.ai/hanzoai/edge.git   # canonical Factory (mirror: github.com/hanzoai/edge)
+git clone https://git.zt/hanzoai/edge.git   # canonical Factory (mirror: github.com/hanzoai/edge)
 cd edge
 make build                                        # CPU release binary
 make build-metal                                  # Apple Silicon
