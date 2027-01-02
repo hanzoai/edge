@@ -133,12 +133,14 @@ func IsBannedP256Curve(c tls.CurveID) bool {
 // IsBannedP256CurveName reports whether a curve name alias designates NIST
 // P-256 (secp256r1) or a P-256 hybrid KEM.
 func IsBannedP256CurveName(name string) bool {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "curvep256", "p256", "p-256", "secp256r1", "prime256v1", "secp256r1mlkem768", "p256mlkem768":
-		return true
-	default:
-		return false
-	}
+	s := strings.TrimSpace(name)
+	return strings.EqualFold(s, "curvep256") ||
+		strings.EqualFold(s, "p256") ||
+		strings.EqualFold(s, "p-256") ||
+		strings.EqualFold(s, "secp256r1") ||
+		strings.EqualFold(s, "prime256v1") ||
+		strings.EqualFold(s, "secp256r1mlkem768") ||
+		strings.EqualFold(s, "p256mlkem768")
 }
 
 // IsBannedP256PublicKey reports whether pub uses NIST P-256 (elliptic.P256() /
@@ -170,19 +172,19 @@ func isMLDSACert(cert *x509.Certificate) bool {
 // NIST P-256 is unconditionally rejected with ErrP256Forbidden even when
 // allowHybrid or allowLegacy is true.
 func ValidateTLSCurveName(name string, allowHybrid, allowLegacy bool) error {
-	if IsBannedP256CurveName(name) {
+	s := strings.TrimSpace(name)
+	if IsBannedP256CurveName(s) {
 		return fmt.Errorf("%w: curve %q", ErrP256Forbidden, name)
 	}
-	norm := strings.ToLower(strings.TrimSpace(name))
-	switch norm {
-	case "mlkem1024":
+	switch {
+	case strings.EqualFold(s, "mlkem1024"):
 		return nil
-	case "x25519mlkem768":
+	case strings.EqualFold(s, "x25519mlkem768"):
 		if allowHybrid || allowLegacy {
 			return nil
 		}
 		return fmt.Errorf("%w: hybrid curve %q requires HANZO_ALLOW_HYBRID_CRYPTO=true", ErrPurePQRequired, name)
-	case "x25519", "curvep384", "secp384r1":
+	case strings.EqualFold(s, "x25519"), strings.EqualFold(s, "curvep384"), strings.EqualFold(s, "secp384r1"):
 		if allowLegacy {
 			return nil
 		}
@@ -192,26 +194,35 @@ func ValidateTLSCurveName(name string, allowHybrid, allowLegacy bool) error {
 	}
 }
 
+func validateTLSCurve(c tls.CurveID, allowHybrid, allowLegacy bool) error {
+	if IsBannedP256Curve(c) {
+		return fmt.Errorf("%w: curve %v", ErrP256Forbidden, c)
+	}
+	switch c {
+	case tls.MLKEM1024:
+		return nil
+	case tls.X25519MLKEM768:
+		if !allowHybrid && !allowLegacy {
+			return fmt.Errorf("%w: hybrid curve %v requires HANZO_ALLOW_HYBRID_CRYPTO=true", ErrPurePQRequired, c)
+		}
+		return nil
+	case tls.X25519, tls.CurveP384:
+		if !allowLegacy {
+			return fmt.Errorf("%w: classical curve %v requires HANZO_ALLOW_LEGACY_CRYPTO=true", ErrPurePQRequired, c)
+		}
+		return nil
+	default:
+		return fmt.Errorf("%w: unsupported curve %v", ErrPurePQRequired, c)
+	}
+}
+
 // ValidateTLSCurves checks a slice of tls.CurveID values against the crypto
 // policy. NIST P-256 is unconditionally rejected with ErrP256Forbidden even
 // when allowHybrid or allowLegacy is true.
 func ValidateTLSCurves(curves []tls.CurveID, allowHybrid, allowLegacy bool) error {
 	for _, c := range curves {
-		if IsBannedP256Curve(c) {
-			return fmt.Errorf("%w: curve %v", ErrP256Forbidden, c)
-		}
-		switch c {
-		case tls.MLKEM1024:
-		case tls.X25519MLKEM768:
-			if !allowHybrid && !allowLegacy {
-				return fmt.Errorf("%w: hybrid curve %v requires HANZO_ALLOW_HYBRID_CRYPTO=true", ErrPurePQRequired, c)
-			}
-		case tls.X25519, tls.CurveP384:
-			if !allowLegacy {
-				return fmt.Errorf("%w: classical curve %v requires HANZO_ALLOW_LEGACY_CRYPTO=true", ErrPurePQRequired, c)
-			}
-		default:
-			return fmt.Errorf("%w: unsupported curve %v", ErrPurePQRequired, c)
+		if err := validateTLSCurve(c, allowHybrid, allowLegacy); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -270,7 +281,7 @@ func VerifyTLSState(st *tls.ConnectionState, allowHybrid, allowLegacy bool) erro
 	if st.Version != tls.VersionTLS13 {
 		return fmt.Errorf("%w: negotiated TLS version 0x%04x, want TLS 1.3", ErrPurePQRequired, st.Version)
 	}
-	return ValidateTLSCurves([]tls.CurveID{st.CurveID}, allowHybrid, allowLegacy)
+	return validateTLSCurve(st.CurveID, allowHybrid, allowLegacy)
 }
 
 // CurvePreferencesForPolicy returns the permitted TLS 1.3 curve list for the
@@ -336,35 +347,102 @@ func HardenTLSConfig(base *tls.Config, allowHybrid, allowLegacy bool) (*tls.Conf
 	return c, nil
 }
 
+func asciiLowerIfNeeded(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			return strings.ToLower(s)
+		}
+	}
+	return s
+}
+
+func isZTToken(tok string) bool {
+	return len(tok) == 2 && (tok[0] == 'z' || tok[0] == 'Z') && (tok[1] == 't' || tok[1] == 'T')
+}
+
 func hasZTSchemeToken(scheme string) bool {
-	lower := strings.ToLower(strings.TrimSpace(scheme))
-	if lower == "zt" {
-		return true
-	}
-	if !strings.Contains(lower, "+") {
-		return false
-	}
-	for _, tok := range strings.Split(lower, "+") {
-		if tok == "zt" {
-			return true
+	s := strings.TrimSpace(scheme)
+	for len(s) > 0 {
+		if i := strings.IndexByte(s, '+'); i >= 0 {
+			if isZTToken(s[:i]) {
+				return true
+			}
+			s = s[i+1:]
+		} else {
+			return isZTToken(s)
 		}
 	}
 	return false
 }
 
 func stripZTScheme(scheme string) string {
-	lower := strings.ToLower(strings.TrimSpace(scheme))
-	if !strings.Contains(lower, "+") {
-		return lower
+	s := strings.TrimSpace(scheme)
+	if strings.IndexByte(s, '+') < 0 {
+		return asciiLowerIfNeeded(s)
 	}
-	parts := strings.Split(lower, "+")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if p != "" && p != "zt" {
-			out = append(out, p)
+	// Fast path: already lowercase, no empty segments, and no "+zt" token.
+	hasUpper := false
+	hasZTOrEmpty := false
+	rem := s
+	for {
+		var tok string
+		last := false
+		if i := strings.IndexByte(rem, '+'); i >= 0 {
+			tok = rem[:i]
+			rem = rem[i+1:]
+		} else {
+			tok = rem
+			last = true
+		}
+		if len(tok) == 0 || isZTToken(tok) {
+			hasZTOrEmpty = true
+			break
+		}
+		for j := 0; j < len(tok); j++ {
+			if tok[j] >= 'A' && tok[j] <= 'Z' {
+				hasUpper = true
+			}
+		}
+		if last {
+			break
 		}
 	}
-	return strings.Join(out, "+")
+	if !hasZTOrEmpty {
+		if !hasUpper {
+			return s
+		}
+		return strings.ToLower(s)
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	rem = s
+	for {
+		var tok string
+		last := false
+		if i := strings.IndexByte(rem, '+'); i >= 0 {
+			tok = rem[:i]
+			rem = rem[i+1:]
+		} else {
+			tok = rem
+			last = true
+		}
+		if len(tok) > 0 && !isZTToken(tok) {
+			if b.Len() > 0 {
+				b.WriteByte('+')
+			}
+			for j := 0; j < len(tok); j++ {
+				c := tok[j]
+				if c >= 'A' && c <= 'Z' {
+					c += 'a' - 'A'
+				}
+				b.WriteByte(c)
+			}
+		}
+		if last {
+			break
+		}
+	}
+	return b.String()
 }
 
 func isPQEncryptedScheme(scheme string) bool {
