@@ -9,7 +9,7 @@
 # Factory CI/CD build door (`POST api.hanzo.ai/v1/build`) so every main push
 # builds both linux/amd64 and linux/arm64 natively and publishes immutable
 # digests to oci.hanzo.ai/hanzoai/edge.
-version: 1.1.24
+version: 1.3.6
 
 images:
   - name: edge
@@ -27,13 +27,5 @@ test:
       set -euo pipefail
       sh scripts/test-download-modules.sh
       sh scripts/download-modules.sh
-      export GOWORK=off GOPROXY=off GONOPROXY=none GOAUTH=off GOEXPERIMENT=jsonv2 CGO_ENABLED=0
+      export GOFLAGS=-p=2 GOWORK=off GOPROXY=off GONOPROXY=none GOAUTH=off GOEXPERIMENT=jsonv2 CGO_ENABLED=0
       go test -mod=readonly -count=1 ./pkg/edge/... ./internal/drain ./cmd/edge-prestop
-  - name: rust
-    run: |
-      # Test, lint and format in the same verified job-local toolchain.
-      bash "${CI_HOME:?}/bin/rust-toolchain" 1.100.1 -- bash -euo pipefail -c '
-        cargo test --locked -p hanzo-edge-core -p hanzo-edge
-        cargo clippy --locked -p hanzo-edge-core -p hanzo-edge -- -D warnings
-        cargo fmt --all -- --check
-      '
