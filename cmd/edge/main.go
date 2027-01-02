@@ -26,9 +26,13 @@ func main() {
 	}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	if err := keepCrash(terminationLog); err != nil {
+		logger.Warn("crash reports go to stderr only", "error", err)
+	}
 	cfg, err := edge.ConfigFromEnv(os.Args[1:])
 	if err != nil {
 		logger.Error("invalid edge configuration", "error", err)
+		_ = keepError(terminationLog, err)
 		os.Exit(1)
 	}
 
@@ -49,6 +53,7 @@ func main() {
 
 	if err := edge.Run(ctx, cfg, logger); err != nil {
 		logger.Error("hanzo-edge exited with error", "error", err)
+		_ = keepError(terminationLog, err)
 		os.Exit(1)
 	}
 }
