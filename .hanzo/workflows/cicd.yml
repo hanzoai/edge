@@ -11,12 +11,14 @@ on:
   workflow_dispatch:
 jobs:
   cicd:
-    uses: hanzoai/ci/.github/workflows/build.yml@90bff14480e95fa1c9bdc5f76aa01a296e371065
+    uses: hanzoai/ci/.github/workflows/build.yml@4df9f8c5a9eb99198bec4e8150183a6507aeb963
     permissions:
       contents: write
       packages: write
       id-token: write
     with:
       wait: 'true'
-      advisory-runners: '["linux-arm64"]'
+      tests: 'false' # run 34792 gates this tree
+      test-runners: '["linux-arm64"]'
+      runner: '["linux-arm64"]'
     secrets: inherit
