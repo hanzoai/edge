@@ -2,6 +2,7 @@ package drain
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -149,4 +150,99 @@ func TestWebBeginDrainsKeepAlivesRunsHooksAndSignalsRouter(t *testing.T) {
 	if nilWeb.Draining() || !nilWeb.DrainedAt().IsZero() || nilWeb.SDKDrain() != nil {
 		t.Fatal("nil Web methods not safe")
 	}
+}
+
+func TestWebMultiServerLockFreeTrackingAndDrain(t *testing.T) {
+	w := NewWeb(false)
+	okHandler := http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		rw.WriteHeader(http.StatusOK)
+	})
+	h1 := w.Wrap(okHandler)
+	h2 := w.Wrap(okHandler)
+
+	srv1 := httptest.NewServer(h1)
+	defer srv1.Close()
+	srv2 := httptest.NewServer(h2)
+	defer srv2.Close()
+
+	// Exercise concurrent requests across two distinct servers sharing one Web
+	// instance (plus a second server hitting h1 directly) to verify race-free
+	// lock-free snapshot tracking under -race.
+	var wg sync.WaitGroup
+	for _, u := range []string{srv1.URL, srv2.URL} {
+		target := u
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 16 {
+				resp, err := http.Get(target)
+				if err != nil {
+					t.Errorf("GET %s: %v", target, err)
+					return
+				}
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+			}
+		}()
+	}
+	wg.Wait()
+
+	if w.server.Load() == nil {
+		t.Fatal("expected primary server recorded")
+	}
+	snap := w.extraSnapshot.Load()
+	if snap == nil || len(*snap) != 1 {
+		t.Fatalf("expected 1 extra server in lock-free snapshot, got %v", snap)
+	}
+
+	// Drain must disable keep-alives on both primary and extra servers.
+	w.Begin()
+
+	for _, s := range []*httptest.Server{srv1, srv2} {
+		conn, err := net.DialTimeout("tcp", s.Listener.Addr().String(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+		if _, err := fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: test\r\n\r\n"); err != nil {
+			_ = conn.Close()
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		_ = conn.Close()
+		if err != nil || !resp.Close {
+			t.Fatalf("expected Connection: close after drain on %s, got resp=%v err=%v", s.URL, resp, err)
+		}
+	}
+}
+
+func BenchmarkWebWrapMultiServer(b *testing.B) {
+	w := NewWeb(false)
+	noop := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	wrapped := w.Wrap(noop)
+
+	s1 := &http.Server{}
+	s2 := &http.Server{}
+	req1 := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(context.WithValue(context.Background(), http.ServerContextKey, s1))
+	req2 := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(context.WithValue(context.Background(), http.ServerContextKey, s2))
+	rw := httptest.NewRecorder()
+
+	// Warm both servers into primary + extraSnapshot.
+	wrapped.ServeHTTP(rw, req1)
+	wrapped.ServeHTTP(rw, req2)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		rec := httptest.NewRecorder()
+		i := 0
+		for pb.Next() {
+			if i&1 == 0 {
+				wrapped.ServeHTTP(rec, req1)
+			} else {
+				wrapped.ServeHTTP(rec, req2)
+			}
+			i++
+		}
+	})
 }

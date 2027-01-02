@@ -54,13 +54,13 @@ func IsPQHTTPScheme(scheme string) bool {
 func extractURLSchemeHost(rawURL string) (scheme, host string, err error) {
 	s := strings.TrimSpace(rawURL)
 	if sc, h, ok := fastSplitURLSchemeHost(s); ok {
-		return strings.ToLower(strings.TrimSpace(sc)), strings.ToLower(strings.TrimSpace(h)), nil
+		return asciiLowerIfNeeded(sc), asciiLowerIfNeeded(h), nil
 	}
 	u, err := url.Parse(s)
 	if err != nil {
 		return "", "", fmt.Errorf("invalid backend URL %q: %w", rawURL, err)
 	}
-	return strings.ToLower(strings.TrimSpace(u.Scheme)), strings.ToLower(strings.TrimSpace(u.Hostname())), nil
+	return asciiLowerIfNeeded(strings.TrimSpace(u.Scheme)), asciiLowerIfNeeded(strings.TrimSpace(u.Hostname())), nil
 }
 
 // ValidateNoZapHTTPURL unconditionally rejects legacy ZAP-HTTP/1.0 backend URLs
@@ -137,8 +137,12 @@ func ValidatePQBackendURL(rawURL string, denyLoopbackHTTP bool) error {
 // cannot traverse *.zt before ZT has bootstrapped, so StrictZT host filtering
 // exempts @quasarha services while keeping RequirePQ and the unconditional
 // ZAP-HTTP/1.0 and NIST P-256 bans enforced.
+const quasarHAServiceSuffix = "@quasarha"
+
 func IsQuasarHAService(serviceName string) bool {
-	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(serviceName)), "@quasarha")
+	s := strings.TrimSpace(serviceName)
+	return len(s) >= len(quasarHAServiceSuffix) &&
+		strings.EqualFold(s[len(s)-len(quasarHAServiceSuffix):], quasarHAServiceSuffix)
 }
 
 // ForService returns the effective BackendPolicy for the named dynamic
@@ -153,20 +157,43 @@ func (p BackendPolicy) ForService(serviceName string) BackendPolicy {
 }
 
 // ValidateHTTPBackendURL applies unconditional ZAP-HTTP prohibition plus
-// enabled StrictZT and RequirePQ invariants to an HTTP service backend URL.
+// enabled StrictZT and RequirePQ invariants to an HTTP service backend URL
+// using a single URL parse.
 func (p BackendPolicy) ValidateHTTPBackendURL(rawURL string) error {
-	if err := ValidateNoZapHTTPURL(rawURL); err != nil {
+	scheme, host, err := extractURLSchemeHost(rawURL)
+	if err != nil {
 		return err
 	}
+	if IsZapHTTPScheme(scheme) {
+		return fmt.Errorf("%w: backend URL %q (scheme=%q host=%q)", ErrZapHTTPForbidden, rawURL, scheme, host)
+	}
 	if p.StrictZT {
-		if err := ValidateZTBackendURL(rawURL); err != nil {
-			return err
+		if scheme == "" {
+			return fmt.Errorf("backend URL %q missing scheme", rawURL)
+		}
+		if host == "" {
+			return fmt.Errorf("backend URL %q missing host", rawURL)
+		}
+		if !hasZTSchemeToken(scheme) && !isLoopbackHost(host) && !hasZTSuffix(host) {
+			return fmt.Errorf("backend host %q rejected: edge requires loopback or Pure-PQ hanzozt (*.zt / zt://) fabric", host)
 		}
 	}
 	if p.RequirePQ {
-		if err := ValidatePQBackendURL(rawURL, p.DenyLoopbackHTTP); err != nil {
-			return err
+		if scheme == "" {
+			return fmt.Errorf("backend URL %q missing scheme", rawURL)
 		}
+		if host == "" {
+			return fmt.Errorf("backend URL %q missing host", rawURL)
+		}
+		if IsNativePQZAPScheme(scheme) || IsPQHTTPScheme(scheme) {
+			return nil
+		}
+		if (scheme == "http" || scheme == "h2c" || scheme == "ws") &&
+			!p.DenyLoopbackHTTP && isLoopbackHost(host) {
+			return nil
+		}
+		return fmt.Errorf("%w: backend URL %q uses plaintext scheme %q to host %q (use zap+pq:// / zap+native+pq:// or PQ https://)",
+			ErrPlaintextHTTPForbidden, rawURL, scheme, host)
 	}
 	return nil
 }

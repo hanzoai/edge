@@ -1,7 +1,10 @@
 package edge
 
 import (
+	"context"
 	stdmldsa "crypto/mldsa"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	gojwt "github.com/golang-jwt/jwt/v5"
@@ -53,4 +56,72 @@ func BenchmarkMLDSA65_Verify(b *testing.B) {
 			b.Fatalf("verify failed: %v", err)
 		}
 	}
+}
+
+func BenchmarkValidateHTTPBackendURL(b *testing.B) {
+	policy := BackendPolicy{StrictZT: true, RequirePQ: true}
+	urls := []string{
+		"zap+pq://cloud.zt:9999",
+		"zap+native+pq://gateway.zt:9999",
+		"https://s3.zt:9005",
+		"http://127.0.0.1:8096",
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := policy.ValidateHTTPBackendURL(urls[i&3]); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkIsQuasarHAService(b *testing.B) {
+	names := []string{"pg-zap@quasarha", "git-http@QUASARHA", "cloud@file", "api@kubernetescrd"}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = IsQuasarHAService(names[i&3])
+	}
+}
+
+func BenchmarkWrapProbeHandlerPing(b *testing.B) {
+	gate := NewReadinessGate(true)
+	fake := &fakeZTRouterInspector{}
+	fake.forwarder.Store(true)
+	fake.listeners.Store(true)
+	fake.activeController.Store(true)
+	gate.ZTRouter().setInspector(fake)
+
+	h := gate.WrapProbeHandler(http.NotFoundHandler())
+	req := httptest.NewRequest(http.MethodGet, "/ping", nil)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rw := httptest.NewRecorder()
+		h.ServeHTTP(rw, req)
+		if rw.Code != http.StatusOK {
+			b.Fatalf("unexpected code %d", rw.Code)
+		}
+	}
+}
+
+func BenchmarkZTRouterReady(b *testing.B) {
+	gate := NewReadinessGate(true)
+	fake := &fakeZTRouterInspector{}
+	fake.forwarder.Store(true)
+	fake.listeners.Store(true)
+	fake.activeController.Store(true)
+	gate.ZTRouter().setInspector(fake)
+	ctx := context.Background()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			if err := gate.ZTRouter().ZTRouterReady(ctx); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }

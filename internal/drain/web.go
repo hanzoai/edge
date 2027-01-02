@@ -40,11 +40,12 @@ func preStopHold() time.Duration {
 // Web belongs to one Edge process. Ingress switches handlers on reload while
 // keeping the same underlying net/http server(s).
 type Web struct {
-	beginOnce sync.Once
-	sdkDrain  chan struct{}
-	server    atomic.Pointer[http.Server]
-	draining  atomic.Bool
-	drainedAt atomic.Int64
+	beginOnce     sync.Once
+	sdkDrain      chan struct{}
+	server        atomic.Pointer[http.Server]
+	extraSnapshot atomic.Pointer[[]*http.Server]
+	draining      atomic.Bool
+	drainedAt     atomic.Int64
 
 	mu           sync.Mutex
 	extraServers []*http.Server
@@ -100,25 +101,45 @@ func (w *Web) DrainedAt() time.Time {
 }
 
 func (w *Web) Wrap(next http.Handler) http.Handler {
+	if w == nil {
+		return next
+	}
+	var seen atomic.Pointer[http.Server]
 	return http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 		if srv, ok := req.Context().Value(http.ServerContextKey).(*http.Server); ok && srv != nil {
-			primary := w.server.Load()
-			if primary == nil {
-				// Use net/http's own server rather than changing the response writer
-				// or taking ownership of accepted connections (including upgrades).
-				if w.server.CompareAndSwap(nil, srv) {
-					if w.draining.Load() {
-						srv.SetKeepAlivesEnabled(false)
-					}
-				} else if w.server.Load() != srv {
-					w.trackExtraServer(srv)
-				}
-			} else if primary != srv {
-				w.trackExtraServer(srv)
+			if seen.Load() != srv {
+				w.registerServer(srv)
+				seen.CompareAndSwap(nil, srv)
 			}
 		}
 		next.ServeHTTP(rw, req)
 	})
+}
+
+func (w *Web) registerServer(srv *http.Server) {
+	primary := w.server.Load()
+	if primary == nil {
+		// Use net/http's own server rather than changing the response writer
+		// or taking ownership of accepted connections (including upgrades).
+		if w.server.CompareAndSwap(nil, srv) {
+			if w.draining.Load() {
+				srv.SetKeepAlivesEnabled(false)
+			}
+			return
+		}
+		primary = w.server.Load()
+	}
+	if primary == srv {
+		return
+	}
+	if snap := w.extraSnapshot.Load(); snap != nil {
+		for _, existing := range *snap {
+			if existing == srv {
+				return
+			}
+		}
+	}
+	w.trackExtraServer(srv)
 }
 
 func (w *Web) trackExtraServer(srv *http.Server) {
@@ -129,7 +150,11 @@ func (w *Web) trackExtraServer(srv *http.Server) {
 			return
 		}
 	}
-	w.extraServers = append(w.extraServers, srv)
+	next := make([]*http.Server, len(w.extraServers)+1)
+	copy(next, w.extraServers)
+	next[len(w.extraServers)] = srv
+	w.extraServers = next
+	w.extraSnapshot.Store(&next)
 	if w.draining.Load() {
 		srv.SetKeepAlivesEnabled(false)
 	}

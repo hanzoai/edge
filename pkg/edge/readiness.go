@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 	"sync/atomic"
 
 	ztrouter "github.com/hanzozt/zt/v2/router"
@@ -27,6 +26,13 @@ var (
 	errZTForwarderNotReady   = errors.New("embedded ZT edge forwarder not initialized")
 	errZTListenersNotReady   = errors.New("embedded ZT edge listeners not started")
 	errZTNoControllerChannel = errors.New("embedded ZT router has no active controller channel")
+
+	probeOKBody       = []byte("OK")
+	probeDrainingBody = []byte(`{"status":"draining","reason":"draining"}`)
+	probeReadyBody    = []byte(`{"status":"ready"}`)
+	probeTextPlain    = []string{"text/plain; charset=utf-8"}
+	probeAppJSON      = []string{"application/json"}
+	probeNoStore      = []string{"no-store"}
 )
 
 // ztRouterInspector is a narrow read-only view over an embedded *ztrouter.Router
@@ -118,12 +124,15 @@ func (l liveZTRouterInspector) RequiredLinksSatisfied(ctx context.Context) error
 	}
 }
 
+type ztInspectorBox struct {
+	insp ztRouterInspector
+}
+
 // ZTRouterTracker tracks the in-process embedded ZT router instance and
 // implements ping.ZTRouterReporter so /readyz and /ping stay 503 until the
 // router's control plane, links, listeners, and edge forwarders are ready.
 type ZTRouterTracker struct {
-	mu        sync.RWMutex
-	inspector ztRouterInspector
+	inspector atomic.Pointer[ztInspectorBox]
 	draining  atomic.Bool
 }
 
@@ -142,9 +151,11 @@ func (t *ZTRouterTracker) SetRouter(r *ztrouter.Router) {
 }
 
 func (t *ZTRouterTracker) setInspector(insp ztRouterInspector) {
-	t.mu.Lock()
-	t.inspector = insp
-	t.mu.Unlock()
+	if insp == nil {
+		t.inspector.Store(nil)
+		return
+	}
+	t.inspector.Store(&ztInspectorBox{insp: insp})
 }
 
 // ClearRouter detaches the tracked router when the ZT plane stops or restarts.
@@ -171,12 +182,11 @@ func (t *ZTRouterTracker) ZTRouterReady(ctx context.Context) error {
 	if t.draining.Load() {
 		return errEdgeDraining
 	}
-	t.mu.RLock()
-	insp := t.inspector
-	t.mu.RUnlock()
-	if insp == nil {
+	box := t.inspector.Load()
+	if box == nil || box.insp == nil {
 		return errZTRouterNotStarted
 	}
+	insp := box.insp
 	if insp.IsShutdown() {
 		return errZTRouterShutDown
 	}
@@ -313,11 +323,12 @@ func (g *ReadinessGate) WrapProbeHandler(next http.Handler) http.Handler {
 		if req != nil && req.URL != nil {
 			switch req.URL.Path {
 			case "/ping", "/healthz", "/livez":
-				rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
-				rw.Header().Set("Cache-Control", "no-store")
+				hdr := rw.Header()
+				hdr["Content-Type"] = probeTextPlain
+				hdr["Cache-Control"] = probeNoStore
 				rw.WriteHeader(http.StatusOK)
 				if req.Method != http.MethodHead {
-					_, _ = rw.Write([]byte("OK"))
+					_, _ = rw.Write(probeOKBody)
 				}
 				return
 
@@ -350,12 +361,13 @@ func (g *ReadinessGate) checkLocal(ctx context.Context) error {
 }
 
 func (g *ReadinessGate) serveFallbackReadyz(rw http.ResponseWriter, req *http.Request) {
-	rw.Header().Set("Content-Type", "application/json")
-	rw.Header().Set("Cache-Control", "no-store")
+	hdr := rw.Header()
+	hdr["Content-Type"] = probeAppJSON
+	hdr["Cache-Control"] = probeNoStore
 	if g.draining.Load() {
 		rw.WriteHeader(http.StatusServiceUnavailable)
 		if req == nil || req.Method != http.MethodHead {
-			_, _ = rw.Write([]byte(`{"status":"draining","reason":"draining"}`))
+			_, _ = rw.Write(probeDrainingBody)
 		}
 		return
 	}
@@ -368,7 +380,7 @@ func (g *ReadinessGate) serveFallbackReadyz(rw http.ResponseWriter, req *http.Re
 	}
 	rw.WriteHeader(http.StatusOK)
 	if req == nil || req.Method != http.MethodHead {
-		_, _ = rw.Write([]byte(`{"status":"ready"}`))
+		_, _ = rw.Write(probeReadyBody)
 	}
 }
 
